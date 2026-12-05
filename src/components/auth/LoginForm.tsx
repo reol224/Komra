@@ -118,16 +118,17 @@ function LoginForm() {
           </div>
           <Card className="border-slate-200 bg-white shadow-xl shadow-slate-900/5">
             <CardHeader className="space-y-3 pb-5">
-              <Link href="/homepage" className="w-fit">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="-ml-3 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                >
+              <Button
+                asChild
+                variant="ghost"
+                size="sm"
+                className="w-fit -ml-3 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <Link href="/homepage">
                   <ArrowLeft className="mr-2 h-4 w-4" />
                   Back to homepage
-                </Button>
-              </Link>
+                </Link>
+              </Button>
               <div>
                 <CardTitle className="text-2xl font-semibold tracking-tight text-slate-950">
                   Welcome back
