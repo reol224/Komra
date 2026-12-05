@@ -122,4 +122,12 @@ describe("endpoint OS logs", () => {
       screen.queryByText(/No host warning or error events/),
     ).not.toBeInTheDocument();
   });
+
+  it("explains when host logs are restricted to the designated owner", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+    render(<EndpointOsLogs />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Host logs are restricted to the designated data owner.",
+    );
+  });
 });

@@ -39,14 +39,14 @@ const bearer = {
 beforeEach(() => {
   vi.stubEnv("KOMRA_AGENT_API_KEY", "token");
   db.getUser.mockReset().mockResolvedValue({
-    data: { user: { email: "admin@example.com" } },
+    data: { user: { id: "owner", email_confirmed_at: "2026-01-01T00:00:00Z" } },
     error: null,
   });
   db.rpc.mockReset().mockResolvedValue({ error: null });
   db.from.mockReset().mockImplementation((table: string) => {
     const data =
-      table === "users"
-        ? { id: "admin", role: "admin" }
+      table === "legacy_data_owner"
+        ? { auth_user_id: "owner" }
         : table === "endpoints"
           ? { id: endpointId, hostname: "host", os_type: "Linux", metadata: {} }
           : table === "endpoint_log_source_settings"
@@ -70,6 +70,101 @@ beforeEach(() => {
 });
 
 describe("endpoint log source APIs", () => {
+  it("denies demo sessions and other verified users access to host logs and settings", async () => {
+    const cookieHeaders = { cookie: "komra_demo_session=demo-token" };
+    const demoGet = await getEndpointLogs(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: cookieHeaders }),
+    );
+    const demoPost = await updateSource(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", {
+        method: "POST",
+        headers: cookieHeaders,
+      }),
+    );
+    expect(demoGet.status).toBe(403);
+    expect(demoPost.status).toBe(403);
+    expect(db.from).not.toHaveBeenCalled();
+
+    db.getUser.mockResolvedValue({
+      data: { user: { id: "other", email_confirmed_at: "2026-01-01T00:00:00Z" } },
+      error: null,
+    });
+    const otherGet = await getEndpointLogs(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: bearer }),
+    );
+    const otherPost = await updateSource(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", {
+        method: "POST",
+        headers: bearer,
+      }),
+    );
+    expect(otherGet.status).toBe(403);
+    expect(otherPost.status).toBe(403);
+    expect(db.from.mock.calls.every(([table]) => table === "legacy_data_owner")).toBe(true);
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
+
+  it("denies an unverified owner before querying host data", async () => {
+    db.getUser.mockResolvedValue({
+      data: { user: { id: "owner", email_confirmed_at: null } },
+      error: null,
+    });
+    const response = await getEndpointLogs(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: bearer }),
+    );
+    expect(response.status).toBe(403);
+    expect(db.from).not.toHaveBeenCalled();
+  });
+
+  it("allows the verified designated owner to load host logs", async () => {
+    const originalFrom = db.from.getMockImplementation()!;
+    db.from.mockImplementation((table: string) => {
+      if (table === "endpoint_logs") {
+        return {
+          delete: () => ({ lt: async () => ({ error: null }) }),
+          select: () => ({
+            gte: () => ({
+              order: () => ({
+                limit: async () => ({ data: [], error: null }),
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "endpoints") {
+        return {
+          select: () => ({
+            order: () => ({
+              range: async () => ({ data: [], error: null }),
+            }),
+          }),
+        };
+      }
+      return originalFrom(table);
+    });
+    const response = await getEndpointLogs(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: bearer }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ endpoints: [], events: [] });
+  });
+
+  it("fails closed when the owner designation cannot be loaded", async () => {
+    db.from.mockImplementation(() => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: null, error: { message: "database unavailable" } }),
+        }),
+      }),
+    }));
+    const response = await getEndpointLogs(
+      new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: bearer }),
+    );
+    expect(response.status).toBe(500);
+    expect(db.from).toHaveBeenCalledTimes(1);
+    expect(db.from).toHaveBeenCalledWith("legacy_data_owner");
+  });
+
   it("reports the missing source-control migration instead of a generic error", async () => {
     const originalFrom = db.from.getMockImplementation()!;
     db.from.mockImplementation((table: string) => {
@@ -133,7 +228,7 @@ describe("endpoint log source APIs", () => {
     });
   });
 
-  it("allows only an administrator to enable a source supported by the endpoint OS", async () => {
+  it("allows the designated owner to enable a source supported by the endpoint OS", async () => {
     const request = (source: string, headers = bearer) =>
       new NextRequest("http://localhost/api/admin/endpoint-logs", {
         method: "POST",

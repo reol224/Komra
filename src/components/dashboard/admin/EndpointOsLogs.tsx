@@ -63,6 +63,12 @@ export default function EndpointOsLogs() {
           headers,
           credentials: "same-origin",
         });
+        if (response.status === 403) {
+          if (active) {
+            setLoadError("Host logs are restricted to the designated data owner.");
+          }
+          return;
+        }
         if (!response.ok) throw new Error("Unable to load endpoint OS logs.");
         const data = (await response.json()) as {
           endpoints: EndpointLogSummary[];

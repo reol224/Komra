@@ -1,66 +1,36 @@
-import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getLogSourceRecommendations } from "@/lib/logSourceRecommendations";
 
-const SESSION_COOKIE = "komra_demo_session";
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_KEY!,
   { auth: { autoRefreshToken: false, persistSession: false } },
 );
 
-async function getAdminUserId(request: NextRequest): Promise<string | null> {
+async function isLegacyDataOwner(request: NextRequest): Promise<boolean> {
   const authorization = request.headers.get("authorization");
   const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (authorization && !accessToken) return null;
+  if (!accessToken) return false;
 
-  let userId: string | null = null;
-  if (accessToken) {
-    const {
-      data: { user },
-      error,
-    } = await supabaseAdmin.auth.getUser(accessToken);
-    if (error || !user?.email) return null;
-    const { data: profile, error: profileError } = await supabaseAdmin
-      .from("users")
-      .select("id, role")
-      .eq("email", user.email)
-      .maybeSingle();
-    if (profileError) throw profileError;
-    if (profile?.role === "admin") userId = profile.id;
-  } else {
-    const token = request.cookies.get(SESSION_COOKIE)?.value;
-    if (!token) return null;
-    const tokenHash = createHash("sha256").update(token).digest("hex");
-    const { data: session, error: sessionError } = await supabaseAdmin
-      .from("application_sessions")
-      .select("user_id")
-      .eq("token_hash", tokenHash)
-      .is("revoked_at", null)
-      .gt("expires_at", new Date().toISOString())
-      .maybeSingle();
-    if (sessionError) throw sessionError;
-    userId = session?.user_id ?? null;
-    if (userId) {
-      const { data: profile, error: profileError } = await supabaseAdmin
-        .from("users")
-        .select("role")
-        .eq("id", userId)
-        .maybeSingle();
-      if (profileError) throw profileError;
-      if (profile?.role !== "admin") return null;
-    }
-  }
-  return userId;
+  const { data: { user }, error } =
+    await supabaseAdmin.auth.getUser(accessToken);
+  if (error || !user?.email_confirmed_at) return false;
+
+  const { data: owner, error: ownerError } = await supabaseAdmin
+    .from("legacy_data_owner")
+    .select("auth_user_id")
+    .eq("singleton", true)
+    .maybeSingle();
+  if (ownerError) throw ownerError;
+  return owner?.auth_user_id === user.id;
 }
 
 export async function GET(request: NextRequest) {
   try {
-    const userId = await getAdminUserId(request);
-    if (!userId) {
+    if (!(await isLegacyDataOwner(request))) {
       return NextResponse.json(
-        { error: "Administrator access is required." },
+        { error: "Access to host logs is restricted to the designated data owner." },
         { status: 403 },
       );
     }
@@ -161,9 +131,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    if (!(await getAdminUserId(request))) {
+    if (!(await isLegacyDataOwner(request))) {
       return NextResponse.json(
-        { error: "Administrator access is required." },
+        { error: "Access to host logs is restricted to the designated data owner." },
         { status: 403 },
       );
     }
