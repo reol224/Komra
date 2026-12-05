@@ -1,7 +1,7 @@
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
 BEGIN;
-SELECT extensions.plan(25);
+SELECT extensions.plan(28);
 
 INSERT INTO auth.users (id, email, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 VALUES
@@ -41,6 +41,47 @@ SELECT extensions.throws_ok(
 RESET ROLE;
 
 SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-1111-4111-8111-111111111111', true);
+INSERT INTO public.users (id, email, role, organization_id)
+VALUES (
+  'cccccccc-1111-4111-8111-111111111111', 'TENANT-OWNER-ISOLATION@komra.test', 'admin',
+  'bbbbbbbb-2222-4222-8222-222222222222'
+);
+SET LOCAL ROLE authenticated;
+SELECT extensions.throws_ok(
+  $$SELECT public.bootstrap_designated_legacy_owner()$$,
+  '23505', NULL, 'Owner bootstrap rejects an email belonging to another profile'
+);
+RESET ROLE;
+DELETE FROM public.users WHERE id = 'cccccccc-1111-4111-8111-111111111111';
+
+INSERT INTO public.users (id, email, role, organization_id)
+VALUES (
+  'cccccccc-1111-4111-8111-111111111111', 'membership-conflict@komra.test', 'admin',
+  'bbbbbbbb-2222-4222-8222-222222222222'
+);
+INSERT INTO public.organization_memberships (user_id, organization_id, auth_user_id)
+VALUES (
+  'cccccccc-1111-4111-8111-111111111111', 'bbbbbbbb-2222-4222-8222-222222222222',
+  'aaaaaaaa-1111-4111-8111-111111111111'
+);
+SET LOCAL ROLE authenticated;
+SELECT extensions.throws_ok(
+  $$SELECT public.bootstrap_designated_legacy_owner()$$,
+  '23505', NULL, 'Owner bootstrap rejects an existing membership in another organization'
+);
+RESET ROLE;
+DELETE FROM public.organization_memberships WHERE user_id = 'cccccccc-1111-4111-8111-111111111111';
+DELETE FROM public.users WHERE id = 'cccccccc-1111-4111-8111-111111111111';
+
+UPDATE auth.users SET email_confirmed_at = NULL WHERE id = 'aaaaaaaa-1111-4111-8111-111111111111';
+SET LOCAL ROLE authenticated;
+SELECT extensions.throws_ok(
+  $$SELECT public.bootstrap_designated_legacy_owner()$$,
+  '42501', NULL, 'Owner bootstrap rejects an unverified designated account'
+);
+RESET ROLE;
+UPDATE auth.users SET email_confirmed_at = now() WHERE id = 'aaaaaaaa-1111-4111-8111-111111111111';
+
 SET LOCAL ROLE authenticated;
 SELECT extensions.is(
   public.bootstrap_designated_legacy_owner(),

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { createHash } from "node:crypto";
 
 const db = vi.hoisted(() => ({
   rpc: vi.fn(),
@@ -62,6 +63,8 @@ beforeEach(() => {
     const builder = {
       select: vi.fn(),
       eq: vi.fn(),
+      is: vi.fn(),
+      gt: vi.fn(),
       maybeSingle: vi.fn().mockResolvedValue(result),
       upsert: vi.fn(),
       single: vi.fn().mockResolvedValue(result),
@@ -69,6 +72,8 @@ beforeEach(() => {
         Promise.resolve(result).then(resolve),
     };
     builder.select.mockReturnValue(builder);
+    builder.is.mockReturnValue(builder);
+    builder.gt.mockReturnValue(builder);
     builder.eq.mockImplementation((key, value) => {
       if (table === "organization_memberships" && key === "auth_user_id" && value !== "owner") {
         builder.maybeSingle.mockResolvedValue({ data: null, error: null });
@@ -81,7 +86,7 @@ beforeEach(() => {
 });
 
 describe("endpoint log source APIs", () => {
-  it("blocks demo sessions and users without membership access to host logs and settings", async () => {
+  it("blocks invalid demo sessions and users without membership access to host logs and settings", async () => {
     const cookieHeaders = { cookie: `komra_demo_session=${"a".repeat(43)}` };
     const demoGet = await getEndpointLogs(
       new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: cookieHeaders }),
@@ -94,8 +99,9 @@ describe("endpoint log source APIs", () => {
     );
     expect(demoGet.status).toBe(403);
     expect(demoPost.status).toBe(403);
-    expect(db.from).not.toHaveBeenCalled();
+    expect(db.from.mock.calls.every(([table]) => table === "application_sessions")).toBe(true);
 
+    db.from.mockClear();
     db.getUser.mockResolvedValue({
       data: { user: { id: "other", email: "other@example.test", email_confirmed_at: "2026-01-01T00:00:00Z" } },
       error: null,
@@ -279,6 +285,77 @@ describe("endpoint log source APIs", () => {
     expect(await response.json()).toEqual({
       enabledSources: ["linux-journal"],
     });
+  });
+
+  it("binds agent credentials and same-hostname ingestion to their organizations", async () => {
+    const keys = new Map([
+      [createHash("sha256").update("agent-a").digest("hex"), "org-a"],
+      [createHash("sha256").update("agent-b").digest("hex"), "org-b"],
+    ]);
+    const writes: Array<{ organization_id: string; hostname: string; metadata: Record<string, unknown> }> = [];
+    const reads: Array<{ organization: unknown; hostname: unknown }> = [];
+    db.from.mockImplementation((table: string) => {
+      if (table === "agent_credentials") {
+        let hash: string;
+        return {
+          select: () => ({
+            eq: (_column: string, value: string) => {
+              hash = value;
+              return {
+                is: (column: string, value: null) => {
+                  expect(column).toBe("revoked_at");
+                  expect(value).toBeNull();
+                  return { maybeSingle: async () => ({ data: keys.has(hash) ? { organization_id: keys.get(hash) } : null, error: null }) };
+                },
+              };
+            },
+          }),
+        };
+      }
+      if (table === "endpoints") {
+        const filters: Record<string, unknown> = {};
+        const builder = {
+          select: () => builder,
+          eq: (column: string, value: unknown) => {
+            filters[column] = value;
+            return builder;
+          },
+          maybeSingle: async () => {
+            reads.push({ organization: filters.organization_id, hostname: filters.hostname });
+            return { data: { metadata: { tenant_marker: filters.organization_id } }, error: null };
+          },
+          upsert: (data: typeof writes[number], options: { onConflict: string }) => {
+            expect(options.onConflict).toBe("organization_id,hostname");
+            writes.push(data);
+            return builder;
+          },
+          single: async () => ({ data: { id: filters.organization_id, hostname: "shared-host" }, error: null }),
+        };
+        return builder;
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    const request = (key: string) => new NextRequest("http://localhost/api/agent/ingest", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        endpoint: { hostname: "shared-host", os_type: "Linux", running_services: [] },
+        packages: [],
+        last_scan: new Date().toISOString(),
+      }),
+    });
+
+    expect((await ingest(request("agent-a"))).status).toBe(200);
+    expect((await ingest(request("agent-b"))).status).toBe(200);
+    expect((await ingest(request("revoked-or-invalid"))).status).toBe(401);
+    expect(reads).toEqual([
+      { organization: "org-a", hostname: "shared-host" },
+      { organization: "org-b", hostname: "shared-host" },
+    ]);
+    expect(writes).toEqual([
+      expect.objectContaining({ organization_id: "org-a", hostname: "shared-host", metadata: expect.objectContaining({ tenant_marker: "org-a" }) }),
+      expect.objectContaining({ organization_id: "org-b", hostname: "shared-host", metadata: expect.objectContaining({ tenant_marker: "org-b" }) }),
+    ]);
   });
 
   it("uses the database's atomic policy enforcement for submitted events", async () => {

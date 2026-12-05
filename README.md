@@ -71,10 +71,9 @@ supabase db push
 New-account setup is temporarily unavailable while its authorization is being
 secured. Direct client writes to user profiles are also disabled: user
 management and MFA setup require a secure server-side replacement. Demo
-accounts do not use MFA; demo sign-in in the UI, their dashboard, and
-application data APIs are disabled until organization isolation has been
-verified. This application-level block does not protect a database that still
-permits direct anonymous access.
+accounts do not use MFA and use a separate organization with no access to
+customer data. Enable demo access only after applying and verifying the
+organization isolation migration in the target database.
 Checkout and automatic checkout provisioning are
 paused until customer isolation is implemented.
 Direct global permission editing is also unavailable until an authorized,
@@ -91,7 +90,8 @@ the isolation migration. Organization administrators can create and revoke
 separate agent credentials through `/api/admin/agent-credentials`; a new key
 is returned only once. Existing push subscriptions are deactivated during the
 migration and must be subscribed again. User and session management remain
-read-only until secure organization-scoped mutation workflows are implemented.
+read-only until secure organization-scoped mutation workflows are implemented;
+the legacy session-management list does not track new sign-ins.
 
 ### 5. Run Development Server
 

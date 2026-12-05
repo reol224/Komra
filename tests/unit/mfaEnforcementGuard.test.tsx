@@ -28,11 +28,10 @@ describe('MFAEnforcementGuard', () => {
     mocks.user.authMethod = 'supabase';
   });
 
-  it('does not request demo MFA and blocks the dashboard pending isolation', () => {
+  it('does not request MFA for an isolated demo session', () => {
     mocks.user.authMethod = 'demo';
     render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
-    expect(screen.getByRole('alert')).toHaveTextContent('organization isolation is verified');
-    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
+    expect(screen.getByText('Dashboard')).toBeInTheDocument();
     expect(screen.queryByText('MFA setup')).not.toBeInTheDocument();
     expect(mocks.single).not.toHaveBeenCalled();
   });

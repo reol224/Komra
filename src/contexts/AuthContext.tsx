@@ -316,36 +316,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (signOutError) throw signOutError;
       }
 
-      // Get client IP address
-      let clientIp = "unknown";
-      try {
-        const ipResponse = await fetch("/api/auth/get-client-ip");
-        const ipData = await ipResponse.json();
-        clientIp = ipData.ip;
-        console.log("Client IP detected:", clientIp);
-      } catch (error) {
-        console.error("Failed to get client IP:", error);
-      }
-
-      // Create session tracking
-      const sessionTimeout =
-        getSessionTimeoutByRole(dbUser.role as UserRole) / 1000; // Convert to seconds
-      console.log("Creating session with:", {
-        userId: dbUser.id,
-        clientIp,
-        userAgent: navigator.userAgent,
-        sessionTimeout,
-      });
-
-      const sessionId = await SessionManagementService.createSession(
-        dbUser.id,
-        clientIp,
-        navigator.userAgent,
-        sessionTimeout,
-      );
-
-      console.log("Session created with ID:", sessionId);
-
       const userData = {
         id: dbUser.id,
         email: dbUser.email,
@@ -353,7 +323,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         role: dbUser.role as UserRole,
         mfa_enabled: dbUser.mfa_enabled,
         session_timeout: getSessionTimeoutByRole(dbUser.role as UserRole),
-        session_id: sessionId || "", // Ensure it's never null
+        session_id: "",
         authMethod: "demo" as const,
       };
 
@@ -415,25 +385,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error("Failed to load user data");
     }
 
-    // Get client IP address
-    let clientIp = "unknown";
-    try {
-      const ipResponse = await fetch("/api/auth/get-client-ip");
-      const ipData = await ipResponse.json();
-      clientIp = ipData.ip;
-    } catch (error) {
-      console.error("Failed to get client IP:", error);
-    }
-
-    // Create session tracking
-    const sessionTimeout = getSessionTimeoutByRole(dbUser.role as UserRole) / 1000;
-    const sessionId = await SessionManagementService.createSession(
-      dbUser.id,
-      clientIp,
-      navigator.userAgent,
-      sessionTimeout,
-    );
-
     const userData = {
       id: dbUser.id,
       email: dbUser.email,
@@ -441,7 +392,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       role: dbUser.role as UserRole,
       mfa_enabled: dbUser.mfa_enabled,
       session_timeout: getSessionTimeoutByRole(dbUser.role as UserRole),
-      session_id: sessionId || "",
+      session_id: "",
       authMethod: "supabase" as const,
     };
 

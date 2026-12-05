@@ -7,8 +7,13 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   from: vi.fn(),
   toast: vi.fn(),
+  demoEnabled: true,
 }));
 
+vi.mock('@/lib/demoAccounts', () => ({
+  DEMO_ACCOUNT_EMAILS: new Set(['admin@komra.security', 'analyst@komra.security', 'viewer@komra.security']),
+  get DEMO_DATA_ACCESS_AVAILABLE() { return mocks.demoEnabled; },
+}));
 vi.mock('@/lib/supabase', () => ({
   supabase: { auth: { getUser: mocks.getUser }, rpc: mocks.rpc, from: mocks.from },
 }));
@@ -42,6 +47,7 @@ function DemoLogin() {
 describe('AuthProvider cached user restoration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.demoEnabled = true;
     localStorage.clear();
     mocks.getUser.mockResolvedValue({ data: { user: { id: 'auth-user' } }, error: null });
     mocks.rpc.mockResolvedValue({ data: 'regular-user', error: null });
@@ -105,6 +111,7 @@ describe('AuthProvider cached user restoration', () => {
   });
 
   it('explains why new demo sign-in is unavailable without creating a session', async () => {
+    mocks.demoEnabled = false;
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     render(<AuthProvider><DemoLogin /></AuthProvider>);

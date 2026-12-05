@@ -79,6 +79,7 @@ describe('Supabase login timestamp', () => {
 
     await act(async () => finishUpdate({ data: null, error: null }));
     expect(await screen.findByText('Signed in')).toBeInTheDocument();
+    expect(mocks.createSession).not.toHaveBeenCalled();
   });
 
   it('warns when a login timestamp cannot be recorded', async () => {

@@ -219,7 +219,7 @@ BEGIN
       'ALTER TABLE public.%I ADD COLUMN organization_id uuid REFERENCES public.organizations(id)',
       v_table
     );
-    EXECUTE format('UPDATE public.%I SET organization_id = $1', v_table) USING v_owner_org;
+    EXECUTE format('UPDATE public.%I SET organization_id = $1 WHERE true', v_table) USING v_owner_org;
     EXECUTE format(
       'ALTER TABLE public.%I ALTER COLUMN organization_id SET DEFAULT public.current_organization_id(), ALTER COLUMN organization_id SET NOT NULL',
       v_table
@@ -262,7 +262,7 @@ ALTER TABLE public.push_subscriptions
   ADD COLUMN application_user_id uuid,
   ADD CONSTRAINT push_subscriptions_application_user_organization_fk
     FOREIGN KEY (application_user_id, organization_id) REFERENCES public.users(id, organization_id);
-UPDATE public.push_subscriptions SET is_active = false;
+UPDATE public.push_subscriptions SET is_active = false WHERE true;
 ALTER TABLE public.push_subscriptions DROP CONSTRAINT IF EXISTS push_subscriptions_endpoint_key;
 ALTER TABLE public.push_subscriptions
   ADD CONSTRAINT push_subscriptions_organization_user_endpoint_key
