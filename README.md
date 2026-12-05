@@ -52,7 +52,10 @@ SUPABASE_PROJECT_ID=your_project_id
 
 ### 4. Set Up Database
 
-Run the Supabase migrations to create the required database schema:
+Run the Supabase migrations to create the required database schema on a new,
+empty database. For an existing database, first back it up and reconcile its
+schema and migration history: older migrations contain demo data and password
+updates and must not be blindly replayed against existing accounts.
 
 ```bash
 # Ensure you have Supabase CLI installed
@@ -64,6 +67,14 @@ supabase link --project-ref your_project_ref
 # Run migrations
 supabase db push
 ```
+
+New-account setup is temporarily unavailable while its authorization is being
+secured. Direct client writes to user profiles are also disabled: user
+management and MFA setup require a secure server-side replacement. Existing demo
+accounts can still sign in. Checkout and automatic checkout provisioning are
+paused until customer isolation is implemented.
+Direct global permission editing is also unavailable until an authorized,
+organization-scoped replacement is implemented.
 
 ### 5. Run Development Server
 

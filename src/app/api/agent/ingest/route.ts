@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { scanEndpointForKnownVulnerabilities } from '@/lib/vulnerabilityDetection';
+import { parseAgentLogCollection } from '@/lib/endpointLogIngestion';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -38,6 +39,7 @@ interface AgentData {
     description?: string;
     installed_date?: string;
   }>;
+  log_collection?: unknown;
   last_scan: string;
 }
 
@@ -54,13 +56,43 @@ export async function POST(request: NextRequest) {
       }, { status: 401 });
     }
 
-    // Parse agent data
-    const agentData: AgentData = await request.json();
+    const declaredLength = Number(request.headers.get('content-length'));
+    if (Number.isFinite(declaredLength) && declaredLength > 10_000_000) {
+      return NextResponse.json({ success: false, error: 'Agent payload is too large' }, { status: 413 });
+    }
+    const rawBody = await request.text();
+    if (Buffer.byteLength(rawBody, 'utf8') > 10_000_000) {
+      return NextResponse.json({ success: false, error: 'Agent payload is too large' }, { status: 413 });
+    }
 
-    if (!agentData.endpoint || !agentData.packages) {
+    let agentData: AgentData;
+    try {
+      agentData = JSON.parse(rawBody) as AgentData;
+    } catch {
+      return NextResponse.json({ success: false, error: 'Invalid JSON payload' }, { status: 400 });
+    }
+
+    if (
+      !agentData ||
+      typeof agentData !== 'object' ||
+      !agentData.endpoint ||
+      typeof agentData.endpoint !== 'object' ||
+      typeof agentData.endpoint.hostname !== 'string' ||
+      typeof agentData.endpoint.os_type !== 'string' ||
+      !Array.isArray(agentData.endpoint.running_services) ||
+      !Array.isArray(agentData.packages)
+    ) {
       return NextResponse.json({
         success: false,
-        error: 'Invalid data format: missing endpoint or packages'
+        error: 'Invalid data format: endpoint and packages are required'
+      }, { status: 400 });
+    }
+
+    const logCollection = parseAgentLogCollection(agentData.log_collection);
+    if (!logCollection) {
+      return NextResponse.json({
+        success: false,
+        error: 'Invalid OS log collection payload'
       }, { status: 400 });
     }
 
@@ -68,6 +100,21 @@ export async function POST(request: NextRequest) {
     console.log(`   - OS: ${agentData.endpoint.os_type} ${agentData.endpoint.os_version}`);
     console.log(`   - Packages: ${agentData.packages.length}`);
     console.log(`   - Services: ${agentData.endpoint.running_services.length}`);
+
+    const { data: existingEndpoint, error: existingEndpointError } = await supabase
+      .from('endpoints')
+      .select('metadata')
+      .eq('hostname', agentData.endpoint.hostname)
+      .maybeSingle();
+    if (existingEndpointError) {
+      throw new Error(`Failed to load endpoint metadata: ${existingEndpointError.message}`);
+    }
+
+    const existingMetadata = existingEndpoint?.metadata &&
+      typeof existingEndpoint.metadata === 'object' &&
+      !Array.isArray(existingEndpoint.metadata)
+      ? existingEndpoint.metadata as Record<string, unknown>
+      : {};
 
     // Store endpoint data
     const endpointData = {
@@ -80,6 +127,7 @@ export async function POST(request: NextRequest) {
       updated_at: new Date().toISOString(),
       status: 'healthy',
       metadata: {
+        ...existingMetadata,
         collection_source: 'agent',
         architecture: agentData.endpoint.architecture,
         cpu_info: agentData.endpoint.cpu_info,
@@ -88,7 +136,8 @@ export async function POST(request: NextRequest) {
         reported_package_count: agentData.packages.length,
         disk_usage: agentData.endpoint.disk_usage,
         network_interfaces: agentData.endpoint.network_interfaces,
-        running_services: agentData.endpoint.running_services
+        running_services: agentData.endpoint.running_services,
+        ...(logCollection.collection ? { log_collection: logCollection.collection } : {}),
       }
     };
 
@@ -105,6 +154,14 @@ export async function POST(request: NextRequest) {
     }
 
     console.log(`✅ Stored endpoint: ${endpoint.hostname}`);
+
+    if (logCollection.events.length > 0) {
+      const { error: logError } = await supabase.rpc('store_enabled_endpoint_logs', {
+        p_endpoint_id: endpoint.id,
+        p_events: logCollection.events,
+      });
+      if (logError) throw new Error(`Failed to store endpoint logs: ${logError.message}`);
+    }
 
     // Store packages
     let packagesProcessed = 0;
@@ -190,7 +247,31 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const hostname = request.nextUrl.searchParams.get('hostname');
+  if (hostname !== null) {
+    const apiKey = request.headers.get('authorization')?.replace('Bearer ', '');
+    if (!apiKey || apiKey !== process.env.KOMRA_AGENT_API_KEY) {
+      return NextResponse.json({ error: 'Unauthorized: Invalid API key' }, { status: 401 });
+    }
+    if (!hostname || hostname.length > 255) {
+      return NextResponse.json({ error: 'Invalid hostname' }, { status: 400 });
+    }
+    const { data: endpoint, error: endpointError } = await supabase
+      .from('endpoints').select('id').eq('hostname', hostname).maybeSingle();
+    if (endpointError) {
+      console.error('Failed to load endpoint for log settings:', endpointError);
+      return NextResponse.json({ error: 'Failed to load log settings' }, { status: 500 });
+    }
+    if (!endpoint) return NextResponse.json({ enabledSources: [] });
+    const { data, error } = await supabase.from('endpoint_log_source_settings')
+      .select('source').eq('endpoint_id', endpoint.id).eq('enabled', true);
+    if (error) {
+      console.error('Failed to load endpoint log settings:', error);
+      return NextResponse.json({ error: 'Failed to load log settings' }, { status: 500 });
+    }
+    return NextResponse.json({ enabledSources: (data ?? []).map((row) => row.source) });
+  }
   return NextResponse.json({
     success: true,
     message: 'Komra Agent Ingestion API',

@@ -156,6 +156,10 @@ vi.mock('@/lib/auditLogger', () => ({
   },
 }));
 
+vi.mock('@/components/dashboard/admin/EndpointOsLogs', () => ({
+  default: () => null,
+}));
+
 // Mock toast
 vi.mock('@/components/ui/use-toast', () => ({
   useToast: vi.fn(() => ({
@@ -1540,6 +1544,14 @@ describe('Admin Components Integration Tests', () => {
         expect(saveButton).toBeInTheDocument();
       });
       testLogger.pass('Save button rendering');
+    });
+
+    it('explains that saving permission changes is unavailable', async () => {
+      await renderWithAct(<PermissionMatrix />);
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Saving permission changes is temporarily unavailable',
+      );
     });
 
     it('should render reset button', async () => {

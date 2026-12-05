@@ -492,6 +492,10 @@ export default function PermissionMatrix() {
         </div>
       </div>
 
+      <p className="text-sm text-muted-foreground" role="status">
+        Saving permission changes is temporarily unavailable while organization-scoped administration is secured.
+      </p>
+
       {/* Changes Warning */}
       {hasChanges && (
         <Card className="border-orange-200 bg-orange-50">

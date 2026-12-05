@@ -4,7 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { authState } = vi.hoisted(() => ({
-  authState: { role: 'admin' as 'admin' | 'analyst' | 'viewer' },
+  authState: {
+    role: 'admin' as 'admin' | 'analyst' | 'viewer',
+    authMethod: 'demo' as 'demo' | 'supabase',
+  },
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -14,6 +17,7 @@ vi.mock('@/contexts/AuthContext', () => ({
       email: 'user@example.com',
       full_name: 'Test User',
       role: authState.role,
+      authMethod: authState.authMethod,
     },
     signOut: vi.fn(),
   }),
@@ -55,6 +59,9 @@ vi.mock('@/components/dashboard/admin/AdminThreatSummary', () => ({
 vi.mock('@/components/dashboard/admin/AdminAuditTrail', () => ({
   default: () => <div>Admin audit trail panel</div>,
 }));
+vi.mock('@/components/dashboard/admin/EndpointLogSourceSettings', () => ({
+  default: () => <div>Host log source settings</div>,
+}));
 vi.mock('@/components/dashboard/analyst/AnalystThreatFeed', () => ({
   default: () => <div>Analyst threat feed panel</div>,
 }));
@@ -82,6 +89,9 @@ import DashboardLayout from '@/components/dashboard/DashboardLayout';
 afterEach(() => {
   cleanup();
   authState.role = 'admin';
+  authState.authMethod = 'demo';
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('DashboardLayout role tabs', () => {

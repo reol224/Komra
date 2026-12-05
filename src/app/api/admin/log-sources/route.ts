@@ -1,18 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
+import { LOG_SOURCE_TYPES } from '@/lib/logSourceHelpers';
 
 const SESSION_COOKIE = 'komra_demo_session';
-const VALID_SOURCE_TYPES = [
-  'application',
-  'security',
-  'network',
-  'system',
-  'windows',
-  'linux',
-  'database',
-  'web',
-] as const;
+const VALID_SOURCE_TYPES = LOG_SOURCE_TYPES;
 
 type SourceType = (typeof VALID_SOURCE_TYPES)[number];
 

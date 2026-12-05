@@ -228,8 +228,9 @@ function LoginForm() {
                     <p className="font-medium text-slate-900">
                       Enhanced security
                     </p>
-                    <p>• Multi-Factor Authentication required for all users</p>
-                    <p>• Session timeouts prevent unauthorized access</p>
+                    <p>• MFA is required for administrators and analysts</p>
+                    <p>• MFA is recommended for viewers</p>
+                    <p>• Session timeouts help protect accounts</p>
                   </div>
                 </div>
               </div>

@@ -1,0 +1,53 @@
+{
+  "windows": {
+    "label": "Windows",
+    "sources": [
+      {
+        "id": "windows-system",
+        "name": "System Event Log",
+        "description": "Warnings and errors from Windows system services, drivers, and hardware.",
+        "collectedByAgent": true
+      },
+      {
+        "id": "windows-application",
+        "name": "Application Event Log",
+        "description": "Warnings and errors reported by installed applications.",
+        "collectedByAgent": true
+      },
+      {
+        "id": "windows-security",
+        "name": "Security Event Log",
+        "description": "Authentication and audit events. Not collected by default; requires elevated access and careful privacy review.",
+        "collectedByAgent": false
+      }
+    ]
+  },
+  "linux": {
+    "label": "Linux",
+    "sources": [
+      {
+        "id": "linux-journal",
+        "name": "systemd journal",
+        "description": "Warnings and errors from system services and the kernel.",
+        "collectedByAgent": true
+      },
+      {
+        "id": "linux-auth",
+        "name": "Authentication logs",
+        "description": "Review authentication logs and access controls separately. Journal warnings may already include authentication events.",
+        "collectedByAgent": false
+      }
+    ]
+  },
+  "macos": {
+    "label": "macOS",
+    "sources": [
+      {
+        "id": "macos-unified",
+        "name": "Unified Log",
+        "description": "Recent system and application errors from the macOS unified logging system.",
+        "collectedByAgent": true
+      }
+    ]
+  }
+}

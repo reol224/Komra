@@ -1,5 +1,3 @@
-import { supabase } from './supabase';
-
 export interface AuditLogWithSource {
   id: string;
   action: string;
@@ -14,7 +12,12 @@ export interface AuditLogWithSource {
   source_type?: string;
 }
 
-const LOG_SOURCE_TYPES = new Set([
+export interface LogSourcePreference {
+  type: string;
+  enabled: boolean;
+}
+
+export const LOG_SOURCE_TYPES = [
   'application',
   'security',
   'network',
@@ -23,7 +26,8 @@ const LOG_SOURCE_TYPES = new Set([
   'linux',
   'database',
   'web',
-]);
+] as const;
+const LOG_SOURCE_TYPE_SET = new Set<string>(LOG_SOURCE_TYPES);
 
 /**
  * Maps an audit action to a supported source using explicit source metadata,
@@ -40,7 +44,7 @@ function getSourceTypeForAction(
 ): string {
   const category = metadata?.action_category || '';
   const explicitSource = sourceType ?? metadata?.log_source_type ?? metadata?.source_type;
-  if (typeof explicitSource === 'string' && LOG_SOURCE_TYPES.has(explicitSource)) {
+  if (typeof explicitSource === 'string' && LOG_SOURCE_TYPE_SET.has(explicitSource)) {
     return explicitSource;
   }
 
@@ -80,78 +84,22 @@ function getSourceTypeForAction(
 }
 
 /**
- * Filters audit logs by enabled predefined and custom source preferences.
- * A user with no saved preferences or custom sources retains unfiltered logs.
- * @param logs - The audit logs to filter
- * @param userId - The application profile ID owning the preferences
- * @returns Logs belonging to enabled source types
+ * Filters audit logs using the authenticated user's loaded category preferences.
  */
-export async function filterAuditLogsBySourcePreferences<T extends {
+export function filterAuditLogsBySourcePreferences<T extends {
   action: string;
-  metadata?: any;
+  metadata?: Record<string, unknown> | null;
   source_type?: string;
 }>(
   logs: T[],
-  userId: string
-): Promise<T[]> {
-  try {
-    // Fetch user's log source preferences
-    const [{ data: preferences, error: prefError }, { data: customSources, error: customError }] =
-      await Promise.all([
-        supabase
-          .from('user_log_source_preferences')
-          .select('log_source_type, enabled')
-          .eq('user_id', userId),
-        supabase
-          .from('user_custom_log_sources')
-          .select('source_type, enabled')
-          .eq('user_id', userId),
-      ]);
-
-    // Handle query errors
-    if (prefError || customError) {
-      console.error('Error fetching preferences:', prefError || customError);
-      // On error, return all logs (don't break the UI)
-      return logs;
-    }
-
-    const savedPreferences = preferences ?? [];
-    const savedCustomSources = customSources ?? [];
-    if (savedPreferences.length === 0 && savedCustomSources.length === 0) {
-      return logs;
-    }
-
-    const enabledSources = new Set<string>();
-
-    // Add enabled predefined sources
-    savedPreferences.forEach((p) => {
-      if (p.enabled) enabledSources.add(p.log_source_type);
-    });
-
-    // Add enabled custom sources
-    savedCustomSources.forEach((s) => {
-      if (s.enabled) enabledSources.add(s.source_type);
-    });
-
-    // If no sources are enabled (all explicitly disabled), return empty
-    if (enabledSources.size === 0) {
-      return [];
-    }
-
-    // Filter logs based on enabled sources
-    return logs.filter((log) => {
-      const sourceType = getSourceTypeForAction(
-        log.action,
-        log.metadata,
-        log.source_type,
-      );
-      return enabledSources.has(sourceType);
-    });
-  } catch (error) {
-    console.error('Error filtering audit logs by source preferences:', error);
-    // On error, return all logs (don't break the UI)
-    return logs;
-  }
+  preferences: LogSourcePreference[],
+): T[] {
+  const enabledSources = new Set(
+    preferences.filter((preference) => preference.enabled).map((preference) => preference.type),
+  );
+  return logs.filter((log) =>
+    enabledSources.has(getSourceTypeForAction(log.action, log.metadata ?? undefined, log.source_type)),
+  );
 }
 
 /**

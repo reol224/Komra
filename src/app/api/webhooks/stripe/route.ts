@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
-import { SetupService } from '@/lib/setupService';
 
 function getStripe() {
   const key = process.env.STRIPE_SECRET_KEY;
@@ -38,19 +37,11 @@ export async function POST(req: NextRequest) {
   try {
     switch (event.type) {
       case 'checkout.session.completed': {
-        const session = event.data.object as Stripe.Checkout.Session;
-        
-        // Create billing account
-        const billingAccount = await SetupService.createBillingAccount(
-          session.customer as string,
-          session.subscription as string
+        console.error('Checkout provisioning is unavailable until customer isolation is implemented');
+        return NextResponse.json(
+          { error: 'Checkout provisioning is temporarily unavailable.' },
+          { status: 503 },
         );
-
-        // Start environment provisioning
-        await SetupService.startEnvironmentProvisioning(billingAccount.id);
-
-        console.log('Billing account created:', billingAccount.id);
-        break;
       }
 
       case 'customer.subscription.updated': {
