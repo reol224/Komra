@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { scanEndpointForKnownVulnerabilities } from '@/lib/vulnerabilityDetection';
 import { parseAgentLogCollection } from '@/lib/endpointLogIngestion';
@@ -7,6 +8,33 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_KEY!
 );
+
+async function getAgentOrganization(request: NextRequest): Promise<string | null> {
+  const key = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!key || key.length > 512) return null;
+  const hash = createHash('sha256').update(key).digest();
+  const legacyKey = process.env.KOMRA_AGENT_API_KEY;
+  if (legacyKey) {
+    const legacyHash = createHash('sha256').update(legacyKey).digest();
+    if (timingSafeEqual(hash, legacyHash)) {
+      const { data, error } = await supabase
+        .from('legacy_data_organization')
+        .select('organization_id')
+        .eq('singleton', true)
+        .maybeSingle();
+      if (error) throw error;
+      return data?.organization_id ?? null;
+    }
+  }
+  const { data, error } = await supabase
+    .from('agent_credentials')
+    .select('organization_id')
+    .eq('key_hash', hash.toString('hex'))
+    .is('revoked_at', null)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.organization_id ?? null;
+}
 
 interface AgentData {
   endpoint: {
@@ -45,11 +73,8 @@ interface AgentData {
 
 export async function POST(request: NextRequest) {
   try {
-    // Verify API key
-    const authHeader = request.headers.get('authorization');
-    const apiKey = authHeader?.replace('Bearer ', '');
-    
-    if (!apiKey || apiKey !== process.env.KOMRA_AGENT_API_KEY) {
+    const organizationId = await getAgentOrganization(request);
+    if (!organizationId) {
       return NextResponse.json({
         success: false,
         error: 'Unauthorized: Invalid API key'
@@ -104,6 +129,7 @@ export async function POST(request: NextRequest) {
     const { data: existingEndpoint, error: existingEndpointError } = await supabase
       .from('endpoints')
       .select('metadata')
+      .eq('organization_id', organizationId)
       .eq('hostname', agentData.endpoint.hostname)
       .maybeSingle();
     if (existingEndpointError) {
@@ -118,6 +144,7 @@ export async function POST(request: NextRequest) {
 
     // Store endpoint data
     const endpointData = {
+      organization_id: organizationId,
       hostname: agentData.endpoint.hostname,
       ip_address: agentData.endpoint.ip_address,
       os_type: agentData.endpoint.os_type,
@@ -144,7 +171,7 @@ export async function POST(request: NextRequest) {
     const { data: endpoint, error: endpointError } = await supabase
       .from('endpoints')
       .upsert(endpointData, {
-        onConflict: 'hostname'
+        onConflict: 'organization_id,hostname'
       })
       .select()
       .single();
@@ -173,13 +200,14 @@ export async function POST(request: NextRequest) {
         const { data: packageData, error: packageError } = await supabase
           .from('packages')
           .upsert({
+            organization_id: organizationId,
             name: pkg.name,
             version: pkg.version,
             vendor: pkg.vendor,
             package_type: pkg.package_type,
             description: pkg.description
           }, {
-            onConflict: 'name,version,package_type'
+            onConflict: 'organization_id,name,version,package_type'
           })
           .select()
           .single();
@@ -194,6 +222,7 @@ export async function POST(request: NextRequest) {
         const { error: linkError } = await supabase
           .from('endpoint_packages')
           .upsert({
+            organization_id: organizationId,
             endpoint_id: endpoint.id,
             package_id: packageData.id,
             installed_date: pkg.installed_date,
@@ -218,6 +247,7 @@ export async function POST(request: NextRequest) {
     const vulnerabilityScan = await scanEndpointForKnownVulnerabilities(
       supabase,
       endpoint.id,
+      organizationId,
     );
     console.log(
       `🚨 Found ${vulnerabilityScan.matches} OSV matches across ${vulnerabilityScan.scannedPackages} supported packages`,
@@ -250,27 +280,27 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const hostname = request.nextUrl.searchParams.get('hostname');
   if (hostname !== null) {
-    const apiKey = request.headers.get('authorization')?.replace('Bearer ', '');
-    if (!apiKey || apiKey !== process.env.KOMRA_AGENT_API_KEY) {
-      return NextResponse.json({ error: 'Unauthorized: Invalid API key' }, { status: 401 });
-    }
-    if (!hostname || hostname.length > 255) {
-      return NextResponse.json({ error: 'Invalid hostname' }, { status: 400 });
-    }
-    const { data: endpoint, error: endpointError } = await supabase
-      .from('endpoints').select('id').eq('hostname', hostname).maybeSingle();
-    if (endpointError) {
-      console.error('Failed to load endpoint for log settings:', endpointError);
-      return NextResponse.json({ error: 'Failed to load log settings' }, { status: 500 });
-    }
-    if (!endpoint) return NextResponse.json({ enabledSources: [] });
-    const { data, error } = await supabase.from('endpoint_log_source_settings')
-      .select('source').eq('endpoint_id', endpoint.id).eq('enabled', true);
-    if (error) {
+    try {
+      const organizationId = await getAgentOrganization(request);
+      if (!organizationId) {
+        return NextResponse.json({ error: 'Unauthorized: Invalid API key' }, { status: 401 });
+      }
+      if (!hostname || hostname.length > 255) {
+        return NextResponse.json({ error: 'Invalid hostname' }, { status: 400 });
+      }
+      const { data: endpoint, error: endpointError } = await supabase
+        .from('endpoints').select('id').eq('organization_id', organizationId)
+        .eq('hostname', hostname).maybeSingle();
+      if (endpointError) throw endpointError;
+      if (!endpoint) return NextResponse.json({ enabledSources: [] });
+      const { data, error } = await supabase.from('endpoint_log_source_settings')
+        .select('source').eq('endpoint_id', endpoint.id).eq('enabled', true);
+      if (error) throw error;
+      return NextResponse.json({ enabledSources: (data ?? []).map((row) => row.source) });
+    } catch (error) {
       console.error('Failed to load endpoint log settings:', error);
       return NextResponse.json({ error: 'Failed to load log settings' }, { status: 500 });
     }
-    return NextResponse.json({ enabledSources: (data ?? []).map((row) => row.source) });
   }
   return NextResponse.json({
     success: true,

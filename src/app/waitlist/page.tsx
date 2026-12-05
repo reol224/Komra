@@ -90,20 +90,18 @@ export default function PreLaunchPage() {
         // Handle duplicate email gracefully
         if (error.code === "23505") {
           // Get current position for existing email
-          const { count } = await supabase
-            .from("waitlist")
-            .select("*", { count: "exact", head: true });
-          setWaitlistPosition(count || 1);
+          const { data: count, error: countError } = await supabase.rpc("waitlist_count");
+          if (countError) throw countError;
+          setWaitlistPosition(count);
           setIsSubmitted(true);
         } else {
           setFormErrors({ general: 'An error occurred. Please try again.' });
         }
       } else {
         // Get the current count to show position
-        const { count } = await supabase
-          .from("waitlist")
-          .select("*", { count: "exact", head: true });
-        setWaitlistPosition(count || 1);
+        const { data: count, error: countError } = await supabase.rpc("waitlist_count");
+        if (countError) throw countError;
+        setWaitlistPosition(count);
         setIsSubmitted(true);
       }
     } catch (error) {

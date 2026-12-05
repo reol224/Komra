@@ -254,6 +254,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const dbUser = result.user;
 
+      const { data: { session: previousSession }, error: sessionError } =
+        await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (previousSession) {
+        const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+        if (signOutError) throw signOutError;
+      }
+
       // Get client IP address
       let clientIp = "unknown";
       try {
@@ -322,11 +330,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error("Authentication failed");
     }
 
-    // Fetch user data from database
+    const revokeDemo = await fetch("/api/auth/demo-session", { method: "DELETE" });
+    if (!revokeDemo.ok) {
+      await supabase.auth.signOut({ scope: "local" });
+      throw new Error("Unable to end the previous demo session.");
+    }
+    localStorage.removeItem("demo_user");
+
+    let { data: profileId, error: profileIdError } =
+      await supabase.rpc("resolve_authenticated_application_user");
+    if (profileIdError) throw profileIdError;
+    if (!profileId) {
+      const bootstrap = await supabase.rpc("bootstrap_designated_legacy_owner");
+      if (bootstrap.error) {
+        console.error("Unable to provision the designated owner profile:", bootstrap.error);
+        await supabase.auth.signOut({ scope: "local" });
+        throw new Error("This account is not associated with an organization.");
+      }
+      profileId = bootstrap.data;
+    }
+
     const { data: dbUser, error: dbError } = await supabase
       .from("users")
       .select("id, email, full_name, role, mfa_enabled, last_activity")
-      .eq("email", email)
+      .eq("id", profileId)
       .single();
 
     if (dbError || !dbUser) {
@@ -364,7 +391,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authMethod: "supabase" as const,
     };
 
-    await recordSuccessfulLogin(dbUser.id);
+    await recordSuccessfulLogin();
     setUser(userData);
     localStorage.removeItem("demo_user");
     persistUser("user", userData);
@@ -432,18 +459,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
   signOutRef.current = signOut;
 
-  const recordSuccessfulLogin = async (userId: string) => {
+  const recordSuccessfulLogin = async () => {
     try {
-      const loginTime = new Date().toISOString();
-      const { data, error } = await supabase
-        .from("users")
-        .update({ last_login: loginTime, last_activity: loginTime })
-        .eq("id", userId)
-        .select("id")
-        .maybeSingle();
-
+      const { error } = await supabase.rpc("record_organization_user_login");
       if (error) throw error;
-      if (!data) throw new Error("No user record was updated.");
     } catch (error) {
       console.error("Error recording successful login:", error);
       toast({

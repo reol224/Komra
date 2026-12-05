@@ -1,16 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const { mockRpc, mockGetUser } = vi.hoisted(() => ({
+const { mockRpc, mockResolvePrincipal, mockCreateClient } = vi.hoisted(() => ({
   mockRpc: vi.fn(),
-  mockGetUser: vi.fn(),
+  mockResolvePrincipal: vi.fn(),
+  mockCreateClient: vi.fn(),
 }));
 
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: (_url: string, _key: string, options?: { global?: { headers?: { Authorization?: string } } }) => {
-    if (options?.global?.headers?.Authorization) return { rpc: mockRpc };
-    return { rpc: mockRpc, auth: { getUser: mockGetUser } };
-  },
+vi.mock('@/lib/serverOrganization', () => ({
+  resolveOrganizationPrincipal: mockResolvePrincipal,
+  createOrganizationClient: mockCreateClient,
 }));
 
 import { POST } from '@/app/api/dashboard/assign-threat/route';
@@ -19,10 +18,14 @@ describe('assign threat API', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRpc.mockResolvedValue({ data: null, error: null });
-    mockGetUser.mockResolvedValue({ data: { user: { id: 'auth-user-1' } }, error: null });
+    mockResolvePrincipal.mockImplementation(async (request: NextRequest) =>
+      request.headers.get('authorization') || request.cookies.get('komra_demo_session')
+        ? { userId: 'user-1', organizationId: 'org-1', role: 'admin', isDemo: true }
+        : null);
+    mockCreateClient.mockReturnValue({ rpc: mockRpc });
   });
 
-  it('passes only the demo session hash and assignment details to the database', async () => {
+  it('uses the organization-scoped database client for demo assignments', async () => {
     const request = new NextRequest('http://localhost/api/dashboard/assign-threat', {
       method: 'POST',
       headers: {
@@ -43,13 +46,13 @@ describe('assign threat API', () => {
 
     expect(response.status).toBe(200);
     expect(mockRpc).toHaveBeenCalledWith(
-      'assign_agent_threat_with_app_session',
+      'assign_agent_threat',
       expect.objectContaining({
-        p_token_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
         p_vulnerability_id: '11111111-1111-4111-8111-111111111111',
         p_assignee_id: '33333333-3333-4333-8333-333333333333',
       }),
     );
+    expect(mockCreateClient).toHaveBeenCalledWith(request);
     expect(mockRpc.mock.calls[0][1]).not.toHaveProperty('assignedBy');
   });
 
@@ -93,7 +96,7 @@ describe('assign threat API', () => {
     const response = await POST(request);
 
     expect(response.status).toBe(200);
-    expect(mockGetUser).toHaveBeenCalledWith('verified-access-token');
+    expect(mockResolvePrincipal).toHaveBeenCalledWith(request);
     expect(mockRpc).toHaveBeenCalledWith(
       'assign_agent_threat',
       expect.not.objectContaining({ p_token_hash: expect.anything() }),

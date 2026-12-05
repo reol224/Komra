@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   signInWithPassword: vi.fn(),
   from: vi.fn(),
+  rpc: vi.fn(),
   createSession: vi.fn(),
   toast: vi.fn(),
 }));
@@ -14,6 +15,7 @@ vi.mock('@/lib/supabase', () => ({
   supabase: {
     auth: { signInWithPassword: mocks.signInWithPassword },
     from: mocks.from,
+    rpc: mocks.rpc,
   },
 }));
 vi.mock('@/lib/sessionManagementService', () => ({
@@ -37,9 +39,6 @@ function LoginProbe() {
 }
 
 describe('Supabase login timestamp', () => {
-  const maybeSingle = vi.fn();
-  const update = vi.fn();
-
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -49,10 +48,9 @@ describe('Supabase login timestamp', () => {
       ok: true,
       json: async () => ({ ip: '127.0.0.1' }),
     } as Response);
-    update.mockReturnValue({
-      eq: vi.fn().mockReturnValue({
-        select: vi.fn().mockReturnValue({ maybeSingle }),
-      }),
+    mocks.rpc.mockImplementation(async (name: string) => {
+      if (name === 'resolve_authenticated_application_user') return { data: 'profile-1', error: null };
+      return { data: null, error: null };
     });
     mocks.from.mockReturnValue({
       select: vi.fn().mockReturnValue({
@@ -63,30 +61,31 @@ describe('Supabase login timestamp', () => {
           }),
         }),
       }),
-      update,
     });
   });
 
   it('records the first login before displaying the authenticated dashboard', async () => {
-    let finishUpdate!: (value: { data: { id: string }; error: null }) => void;
-    maybeSingle.mockReturnValue(new Promise((resolve) => { finishUpdate = resolve; }));
+    let finishUpdate!: (value: { data: null; error: null }) => void;
+    mocks.rpc.mockImplementation((name: string) => {
+      if (name === 'record_organization_user_login') return new Promise((resolve) => { finishUpdate = resolve; });
+      return Promise.resolve({ data: 'profile-1', error: null });
+    });
     render(<AuthProvider><LoginProbe /></AuthProvider>);
     await screen.findByText('Signed out');
 
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(maybeSingle).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('record_organization_user_login'));
     expect(screen.getByText('Signed out')).toBeInTheDocument();
-    expect(update).toHaveBeenCalledWith({
-      last_login: expect.any(String),
-      last_activity: expect.any(String),
-    });
 
-    await act(async () => finishUpdate({ data: { id: 'profile-1' }, error: null }));
+    await act(async () => finishUpdate({ data: null, error: null }));
     expect(await screen.findByText('Signed in')).toBeInTheDocument();
   });
 
-  it('warns when a login timestamp update affects no user', async () => {
-    maybeSingle.mockResolvedValue({ data: null, error: null });
+  it('warns when a login timestamp cannot be recorded', async () => {
+    mocks.rpc.mockImplementation(async (name: string) =>
+      name === 'record_organization_user_login'
+        ? { data: null, error: { message: 'update failed' } }
+        : { data: 'profile-1', error: null });
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(<AuthProvider><LoginProbe /></AuthProvider>);
     await screen.findByText('Signed out');

@@ -648,6 +648,10 @@ export default function AdminUserManagement() {
         )}
       </div>
 
+      <p className="text-sm text-muted-foreground">
+        User accounts are read-only while secure organization-scoped management is unavailable.
+      </p>
+
       {/* Tabs for User Management and Permission Matrix */}
       <Tabs defaultValue="users" className="w-full">
         <TabsList className="grid w-full grid-cols-3">
@@ -662,7 +666,7 @@ export default function AdminUserManagement() {
             <div className="flex justify-end">
               <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
                 <DialogTrigger asChild>
-                  <Button className="flex items-center space-x-2">
+                  <Button className="flex items-center space-x-2" disabled>
                     <Plus className="h-4 w-4" />
                     <span>Add User</span>
                   </Button>
@@ -831,14 +835,14 @@ export default function AdminUserManagement() {
                         <TableCell>
                           <div className="flex space-x-2">
                             <PermissionGuard permission={PERMISSIONS.USERS_EDIT}>
-                              <Button variant="outline" size="sm" onClick={() => handleEditUser(user)}>
+                              <Button variant="outline" size="sm" disabled onClick={() => handleEditUser(user)}>
                                 <Edit className="h-4 w-4" />
                               </Button>
                             </PermissionGuard>
                             <PermissionGuard permission={PERMISSIONS.USERS_DELETE}>
                               <AlertDialog>
                                 <AlertDialogTrigger asChild>
-                                  <Button variant="outline" size="sm">
+                                  <Button variant="outline" size="sm" disabled>
                                     <Trash2 className="h-4 w-4" />
                                   </Button>
                                 </AlertDialogTrigger>

@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SearchableDataService, SearchFilters } from '@/lib/searchableDataService';
-
-const searchableService = new SearchableDataService();
+import { createOrganizationClient, resolveOrganizationPrincipal } from '@/lib/serverOrganization';
 
 export async function GET(request: NextRequest) {
   try {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal) {
+      return NextResponse.json({ success: false, error: 'Sign in to search data.' }, { status: 401 });
+    }
+    const searchableService = new SearchableDataService(createOrganizationClient(request));
     const { searchParams } = new URL(request.url);
     const action = searchParams.get('action');
 
@@ -96,6 +100,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal) {
+      return NextResponse.json({ success: false, error: 'Sign in to change data.' }, { status: 401 });
+    }
+    const searchableService = new SearchableDataService(createOrganizationClient(request));
     const { searchParams } = new URL(request.url);
     const action = searchParams.get('action');
     const body = await request.json();

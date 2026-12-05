@@ -65,7 +65,7 @@ export default function EndpointOsLogs() {
         });
         if (response.status === 403) {
           if (active) {
-            setLoadError("Host logs are restricted to the designated data owner.");
+            setLoadError("Organization administrator access is required to view host logs.");
           }
           return;
         }

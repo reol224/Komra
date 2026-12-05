@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 
 const { mockAuthGetUser, mockFrom } = vi.hoisted(() => ({
   mockAuthGetUser: vi.fn(),
@@ -15,13 +16,13 @@ vi.mock('@supabase/supabase-js', () => ({
 import { POST } from '@/app/api/audit/threat-escalations/route';
 
 function request(body: unknown, accessToken = 'verified-token') {
-  return new Request('http://localhost/api/audit/threat-escalations', {
+  return new NextRequest('http://localhost/api/audit/threat-escalations', {
     method: 'POST',
     headers: accessToken
       ? { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
       : { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }) as never;
+  });
 }
 
 describe('threat escalation audit API', () => {
@@ -32,7 +33,7 @@ describe('threat escalation audit API', () => {
     vi.clearAllMocks();
     granted = true;
     mockAuthGetUser.mockResolvedValue({
-      data: { user: { id: 'verified-user-id', email: 'verified@example.com' } },
+      data: { user: { id: 'verified-user-id', email: 'verified@example.com', email_confirmed_at: '2026-01-01' } },
       error: null,
     });
     auditInsert = vi.fn().mockResolvedValue({ error: null });
@@ -42,7 +43,11 @@ describe('threat escalation audit API', () => {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
         maybeSingle: vi.fn().mockImplementation(() => {
-          if (table === 'users') return Promise.resolve({ data: { role: 'admin' }, error: null });
+          if (table === 'organization_memberships') {
+            return Promise.resolve({ data: { user_id: 'verified-user-id', organization_id: 'org-1' }, error: null });
+          }
+          if (table === 'organizations') return Promise.resolve({ data: { is_demo: false }, error: null });
+          if (table === 'users') return Promise.resolve({ data: { role: 'admin', email: 'verified@example.com', organization_id: 'org-1' }, error: null });
           if (table === 'role_permissions') {
             return Promise.resolve({ data: { granted }, error: null });
           }
@@ -92,6 +97,7 @@ describe('threat escalation audit API', () => {
     expect(response.status).toBe(201);
     expect(auditInsert).toHaveBeenCalledWith(expect.objectContaining({
       user_id: 'verified-user-id',
+      organization_id: 'org-1',
       user_email: 'verified@example.com',
       action: 'THREAT_ESCALATED',
       resource_id: 'finding-1',

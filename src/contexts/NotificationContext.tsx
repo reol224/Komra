@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { toast } from '@/components/ui/use-toast';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
 interface NotificationContextType {
   isSupported: boolean;
@@ -106,7 +107,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
       console.log('Push subscription:', subscription);
       
       // Save subscription to database
-      const response = await fetch('/api/notifications', {
+      const response = await authenticatedFetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -147,7 +148,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
       const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
       if (subscription) {
         // Unsubscribe from database first
-        const response = await fetch('/api/notifications', {
+        const response = await authenticatedFetch('/api/notifications', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -182,7 +183,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
 
   const sendTestNotification = async () => {
     try {
-      const response = await fetch('/api/notifications', {
+      const response = await authenticatedFetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

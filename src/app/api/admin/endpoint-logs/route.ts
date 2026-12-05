@@ -1,57 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { getLogSourceRecommendations } from "@/lib/logSourceRecommendations";
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } },
-);
-
-async function isLegacyDataOwner(request: NextRequest): Promise<boolean> {
-  const authorization = request.headers.get("authorization");
-  const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (!accessToken) return false;
-
-  const { data: { user }, error } =
-    await supabaseAdmin.auth.getUser(accessToken);
-  if (error || !user?.email_confirmed_at) return false;
-
-  const { data: owner, error: ownerError } = await supabaseAdmin
-    .from("legacy_data_owner")
-    .select("auth_user_id")
-    .eq("singleton", true)
-    .maybeSingle();
-  if (ownerError) throw ownerError;
-  return owner?.auth_user_id === user.id;
-}
+import { resolveOrganizationPrincipal, supabaseAdmin } from "@/lib/serverOrganization";
 
 export async function GET(request: NextRequest) {
   try {
-    if (!(await isLegacyDataOwner(request))) {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal || principal.role !== "admin") {
       return NextResponse.json(
-        { error: "Access to host logs is restricted to the designated data owner." },
+        { error: "Organization administrator access is required." },
         { status: 403 },
       );
     }
 
     const now = new Date().toISOString();
-    const { error: expiryError } = await supabaseAdmin
-      .from("endpoint_logs")
-      .delete()
-      .lt("expires_at", now);
-    if (expiryError) throw expiryError;
-
-    const { data: logs, error: logsError } = await supabaseAdmin
-      .from("endpoint_logs")
-      .select(
-        "id, endpoint_id, source, occurred_at, severity, message, metadata",
-      )
-      .gte("expires_at", now)
-      .order("occurred_at", { ascending: false })
-      .limit(500);
-    if (logsError) throw logsError;
-
     const endpoints: {
       id: string;
       hostname: string;
@@ -62,6 +23,7 @@ export async function GET(request: NextRequest) {
       const { data, error } = await supabaseAdmin
         .from("endpoints")
         .select("id, hostname, os_type, metadata")
+        .eq("organization_id", principal.organizationId)
         .order("hostname", { ascending: true })
         .range(offset, offset + 199);
       if (error) throw error;
@@ -69,13 +31,38 @@ export async function GET(request: NextRequest) {
       if (!data || data.length < 200) break;
     }
 
-    const endpointIds = (endpoints ?? []).map((endpoint) => endpoint.id);
+    const endpointIds = endpoints.map((endpoint) => endpoint.id);
     const settings: { endpoint_id: string; source: string }[] = [];
+    const logs: {
+      id: string;
+      endpoint_id: string;
+      source: string;
+      occurred_at: string;
+      severity: string;
+      message: string;
+      metadata: unknown;
+    }[] = [];
     for (let offset = 0; offset < endpointIds.length; offset += 200) {
+      const batch = endpointIds.slice(offset, offset + 200);
+      const { error: expiryError } = await supabaseAdmin
+        .from("endpoint_logs")
+        .delete()
+        .in("endpoint_id", batch)
+        .lt("expires_at", now);
+      if (expiryError) throw expiryError;
+      const { data: batchLogs, error: logsError } = await supabaseAdmin
+        .from("endpoint_logs")
+        .select("id, endpoint_id, source, occurred_at, severity, message, metadata")
+        .in("endpoint_id", batch)
+        .gte("expires_at", now)
+        .order("occurred_at", { ascending: false })
+        .limit(500);
+      if (logsError) throw logsError;
+      logs.push(...(batchLogs ?? []));
       const { data, error } = await supabaseAdmin
         .from("endpoint_log_source_settings")
         .select("endpoint_id, source")
-        .in("endpoint_id", endpointIds.slice(offset, offset + 200))
+        .in("endpoint_id", batch)
         .eq("enabled", true)
         .limit(800);
       if (error) {
@@ -113,7 +100,7 @@ export async function GET(request: NextRequest) {
             .map((setting) => setting.source),
         };
       }),
-      events: (logs || []).map((event) => ({
+      events: logs.sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)).slice(0, 500).map((event) => ({
         ...event,
         hostname:
           endpoints?.find((endpoint) => endpoint.id === event.endpoint_id)
@@ -131,9 +118,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    if (!(await isLegacyDataOwner(request))) {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal || principal.role !== "admin") {
       return NextResponse.json(
-        { error: "Access to host logs is restricted to the designated data owner." },
+        { error: "Organization administrator access is required." },
         { status: 403 },
       );
     }
@@ -167,6 +155,7 @@ export async function POST(request: NextRequest) {
       .from("endpoints")
       .select("os_type, metadata")
       .eq("id", endpointId)
+      .eq("organization_id", principal.organizationId)
       .maybeSingle();
     if (error) throw error;
     if (!endpoint)
@@ -184,8 +173,9 @@ export async function POST(request: NextRequest) {
       );
     }
     const { error: saveError } = await supabaseAdmin.rpc(
-      "set_endpoint_log_source",
+      "set_organization_endpoint_log_source",
       {
+        p_organization_id: principal.organizationId,
         p_endpoint_id: endpointId,
         p_source: source,
         p_enabled: enabled,

@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 import { LOG_SOURCE_TYPES } from '@/lib/logSourceHelpers';
+import { resolveOrganizationPrincipal, supabaseAdmin } from '@/lib/serverOrganization';
 
-const SESSION_COOKIE = 'komra_demo_session';
 const VALID_SOURCE_TYPES = LOG_SOURCE_TYPES;
 
 type SourceType = (typeof VALID_SOURCE_TYPES)[number];
@@ -25,57 +23,14 @@ export interface LogSourcesResponse {
   customSources: CustomLogSource[];
 }
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } },
-);
-
 type AuthenticatedClient = typeof supabaseAdmin;
 
 /** Resolves a valid bearer session or, only without a bearer header, a demo cookie. */
 async function getAuthenticatedContext(
   request: NextRequest,
 ): Promise<{ userId: string; client: AuthenticatedClient } | null> {
-  const authorization = request.headers.get('authorization');
-  const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (authorization && !accessToken) return null;
-
-  if (accessToken) {
-    const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
-    if (authError || !user?.email) return null;
-
-    const client = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-        global: { headers: { Authorization: `Bearer ${accessToken}` } },
-      },
-    );
-    const { data: profile, error: profileError } = await client
-      .from('users')
-      .select('id')
-      .eq('email', user.email)
-      .maybeSingle();
-
-    if (profileError) throw profileError;
-    return profile ? { userId: profile.id, client } : null;
-  }
-
-  const appToken = request.cookies.get(SESSION_COOKIE)?.value;
-  if (!appToken) return null;
-
-  const { data: session, error: sessionError } = await supabaseAdmin
-    .from('application_sessions')
-    .select('user_id')
-    .eq('token_hash', createHash('sha256').update(appToken).digest('hex'))
-    .is('revoked_at', null)
-    .gt('expires_at', new Date().toISOString())
-    .maybeSingle();
-
-  if (sessionError) throw sessionError;
-  return session ? { userId: session.user_id, client: supabaseAdmin } : null;
+  const principal = await resolveOrganizationPrincipal(request);
+  return principal ? { userId: principal.userId, client: supabaseAdmin } : null;
 }
 
 /** Returns saved log-source preferences for the verified user. */

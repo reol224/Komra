@@ -39,14 +39,20 @@ const bearer = {
 beforeEach(() => {
   vi.stubEnv("KOMRA_AGENT_API_KEY", "token");
   db.getUser.mockReset().mockResolvedValue({
-    data: { user: { id: "owner", email_confirmed_at: "2026-01-01T00:00:00Z" } },
+    data: { user: { id: "owner", email: "owner@example.test", email_confirmed_at: "2026-01-01T00:00:00Z" } },
     error: null,
   });
   db.rpc.mockReset().mockResolvedValue({ error: null });
   db.from.mockReset().mockImplementation((table: string) => {
     const data =
-      table === "legacy_data_owner"
-        ? { auth_user_id: "owner" }
+      table === "legacy_data_organization"
+        ? { organization_id: "owner-org" }
+        : table === "organization_memberships"
+          ? { user_id: "owner", organization_id: "owner-org" }
+          : table === "organizations"
+            ? { is_demo: false }
+            : table === "users"
+              ? { role: "admin", organization_id: "owner-org" }
         : table === "endpoints"
           ? { id: endpointId, hostname: "host", os_type: "Linux", metadata: {} }
           : table === "endpoint_log_source_settings"
@@ -63,14 +69,19 @@ beforeEach(() => {
         Promise.resolve(result).then(resolve),
     };
     builder.select.mockReturnValue(builder);
-    builder.eq.mockReturnValue(builder);
+    builder.eq.mockImplementation((key, value) => {
+      if (table === "organization_memberships" && key === "auth_user_id" && value !== "owner") {
+        builder.maybeSingle.mockResolvedValue({ data: null, error: null });
+      }
+      return builder;
+    });
     builder.upsert.mockReturnValue(builder);
     return builder;
   });
 });
 
 describe("endpoint log source APIs", () => {
-  it("denies demo sessions and other verified users access to host logs and settings", async () => {
+  it("denies invalid demo sessions and users without membership access to host logs and settings", async () => {
     const cookieHeaders = { cookie: "komra_demo_session=demo-token" };
     const demoGet = await getEndpointLogs(
       new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: cookieHeaders }),
@@ -86,7 +97,7 @@ describe("endpoint log source APIs", () => {
     expect(db.from).not.toHaveBeenCalled();
 
     db.getUser.mockResolvedValue({
-      data: { user: { id: "other", email_confirmed_at: "2026-01-01T00:00:00Z" } },
+      data: { user: { id: "other", email: "other@example.test", email_confirmed_at: "2026-01-01T00:00:00Z" } },
       error: null,
     });
     const otherGet = await getEndpointLogs(
@@ -100,7 +111,7 @@ describe("endpoint log source APIs", () => {
     );
     expect(otherGet.status).toBe(403);
     expect(otherPost.status).toBe(403);
-    expect(db.from.mock.calls.every(([table]) => table === "legacy_data_owner")).toBe(true);
+    expect(db.from.mock.calls.every(([table]) => table === "organization_memberships")).toBe(true);
     expect(db.rpc).not.toHaveBeenCalled();
   });
 
@@ -116,7 +127,7 @@ describe("endpoint log source APIs", () => {
     expect(db.from).not.toHaveBeenCalled();
   });
 
-  it("allows the verified designated owner to load host logs", async () => {
+  it("allows an organization administrator to load their host logs", async () => {
     const originalFrom = db.from.getMockImplementation()!;
     db.from.mockImplementation((table: string) => {
       if (table === "endpoint_logs") {
@@ -134,8 +145,10 @@ describe("endpoint log source APIs", () => {
       if (table === "endpoints") {
         return {
           select: () => ({
-            order: () => ({
-              range: async () => ({ data: [], error: null }),
+            eq: () => ({
+              order: () => ({
+                range: async () => ({ data: [], error: null }),
+              }),
             }),
           }),
         };
@@ -149,7 +162,7 @@ describe("endpoint log source APIs", () => {
     expect(await response.json()).toEqual({ endpoints: [], events: [] });
   });
 
-  it("fails closed when the owner designation cannot be loaded", async () => {
+  it("fails closed when membership cannot be loaded", async () => {
     db.from.mockImplementation(() => ({
       select: () => ({
         eq: () => ({
@@ -162,7 +175,7 @@ describe("endpoint log source APIs", () => {
     );
     expect(response.status).toBe(500);
     expect(db.from).toHaveBeenCalledTimes(1);
-    expect(db.from).toHaveBeenCalledWith("legacy_data_owner");
+    expect(db.from).toHaveBeenCalledWith("organization_memberships");
   });
 
   it("reports the missing source-control migration instead of a generic error", async () => {
@@ -170,11 +183,13 @@ describe("endpoint log source APIs", () => {
     db.from.mockImplementation((table: string) => {
       if (table === "endpoint_logs") {
         return {
-          delete: () => ({ lt: async () => ({ error: null }) }),
+          delete: () => ({ in: () => ({ lt: async () => ({ error: null }) }) }),
           select: () => ({
-            gte: () => ({
-              order: () => ({
-                limit: async () => ({ data: [], error: null }),
+            in: () => ({
+              gte: () => ({
+                order: () => ({
+                  limit: async () => ({ data: [], error: null }),
+                }),
               }),
             }),
           }),
@@ -183,17 +198,19 @@ describe("endpoint log source APIs", () => {
       if (table === "endpoints") {
         return {
           select: () => ({
-            order: () => ({
-              range: async () => ({
-                data: [
-                  {
-                    id: endpointId,
-                    hostname: "host",
-                    os_type: "Linux",
-                    metadata: {},
-                  },
-                ],
-                error: null,
+            eq: () => ({
+              order: () => ({
+                range: async () => ({
+                  data: [
+                    {
+                      id: endpointId,
+                      hostname: "host",
+                      os_type: "Linux",
+                      metadata: {},
+                    },
+                  ],
+                  error: null,
+                }),
               }),
             }),
           }),
@@ -228,7 +245,7 @@ describe("endpoint log source APIs", () => {
     });
   });
 
-  it("allows the designated owner to enable a source supported by the endpoint OS", async () => {
+  it("allows an administrator to enable a source supported by their endpoint OS", async () => {
     const request = (source: string, headers = bearer) =>
       new NextRequest("http://localhost/api/admin/endpoint-logs", {
         method: "POST",
@@ -245,7 +262,8 @@ describe("endpoint log source APIs", () => {
     expect((await updateSource(request("windows-system"))).status).toBe(400);
     expect(db.rpc).not.toHaveBeenCalled();
     expect((await updateSource(request("linux-journal"))).status).toBe(200);
-    expect(db.rpc).toHaveBeenCalledWith("set_endpoint_log_source", {
+    expect(db.rpc).toHaveBeenCalledWith("set_organization_endpoint_log_source", {
+      p_organization_id: "owner-org",
       p_endpoint_id: endpointId,
       p_source: "linux-journal",
       p_enabled: true,

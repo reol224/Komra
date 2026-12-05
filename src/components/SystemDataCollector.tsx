@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { 
   Download, 
   RefreshCw, 
@@ -52,7 +53,7 @@ export default function SystemDataCollector() {
     }, 200);
 
     try {
-      const response = await fetch('/api/system-data', {
+      const response = await authenticatedFetch('/api/system-data', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

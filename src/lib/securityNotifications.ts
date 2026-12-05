@@ -1,10 +1,12 @@
+import { authenticatedFetch } from './authenticatedFetch';
+
 // Helper function to trigger security notifications via API
 export async function triggerSecurityNotification(
   type: 'critical_vulnerability' | 'high_severity_threat' | 'system_offline' | 'new_endpoint' | 'compliance_alert',
   details: any
 ) {
   try {
-    const response = await fetch('/api/notifications', {
+    const response = await authenticatedFetch('/api/notifications', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

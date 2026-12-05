@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createOrganizationClient, resolveOrganizationPrincipal } from '@/lib/serverOrganization';
 import type { AgentThreatAssignment, DashboardVulnerability } from '@/lib/dashboardDataService';
 
-const SESSION_COOKIE = 'komra_demo_session';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 500;
 const BATCH_SIZE = 100;
@@ -21,16 +19,6 @@ type AssignmentRecord = {
   updated_at: string;
   triaged_at: string | null;
 };
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } },
-);
-
-function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
 
 function responseForDatabaseError(error: { code?: string; message: string }) {
   if (error.code === '42501') {
@@ -77,55 +65,32 @@ export async function GET(request: NextRequest) {
   if (assigneeId !== null && !UUID_PATTERN.test(assigneeId)) {
     return NextResponse.json({ error: 'Invalid assignee ID.' }, { status: 400 });
   }
-  const authorization = request.headers.get('authorization');
-  const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  let assignments: AssignmentRecord[];
-  let assignmentError: { code?: string; message: string } | null;
-
-  if (accessToken) {
-    const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'The sign-in session is invalid or expired.' }, { status: 401 });
-    }
-
-    const supabaseUser = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-        global: { headers: { Authorization: `Bearer ${accessToken}` } },
-      },
-    );
-    const result = await fetchAllPages<AssignmentRecord>((start, end) =>
-      supabaseUser.rpc('get_authorized_agent_threats', {
-        p_assignee_id: assigneeId,
-      }, { count: 'exact' }).range(start, end));
-    assignments = result.data;
-    assignmentError = result.error;
-  } else {
-    const appToken = request.cookies.get(SESSION_COOKIE)?.value;
-    if (!appToken) {
-      return NextResponse.json({ error: 'Sign in to view assigned findings.' }, { status: 401 });
-    }
-    const result = await fetchAllPages<AssignmentRecord>((start, end) =>
-      supabaseAdmin.rpc('get_app_session_agent_threats', {
-        p_token_hash: hashToken(appToken),
-        p_assignee_id: assigneeId,
-      }, { count: 'exact' }).range(start, end));
-    assignments = result.data;
-    assignmentError = result.error;
+  let principal;
+  try {
+    principal = await resolveOrganizationPrincipal(request);
+  } catch (error) {
+    console.error('Unable to authorize assigned findings:', error);
+    return NextResponse.json({ error: 'Unable to load assigned findings.' }, { status: 500 });
   }
-
-  if (assignmentError) return responseForDatabaseError(assignmentError);
+  if (!principal) {
+    return NextResponse.json({ error: 'Sign in to view assigned findings.' }, { status: 401 });
+  }
+  const client = createOrganizationClient(request);
+  const assignmentResult = await fetchAllPages<AssignmentRecord>((start, end) =>
+    client.rpc('get_authorized_agent_threats', {
+      p_assignee_id: assigneeId,
+    }, { count: 'exact' }).range(start, end));
+  const assignments = assignmentResult.data;
+  if (assignmentResult.error) return responseForDatabaseError(assignmentResult.error);
   if (!assignments.length) return NextResponse.json([]);
 
   const cveIds = Array.from(new Set(assignments.map((assignment) => assignment.cve_id)));
   const endpointIds = Array.from(new Set(assignments.map((assignment) => assignment.endpoint_id)));
   const cveRecords = (await Promise.all(chunks(cveIds, BATCH_SIZE).map((batch) =>
-    supabaseAdmin.from('cves').select('id, cve_id').in('id', batch),
+    client.from('cves').select('id, cve_id').eq('organization_id', principal.organizationId).in('id', batch),
   )));
   const endpointRecords = (await Promise.all(chunks(endpointIds, BATCH_SIZE).map((batch) =>
-    supabaseAdmin.from('endpoints').select('id, hostname, environment').in('id', batch),
+    client.from('endpoints').select('id, hostname, environment').eq('organization_id', principal.organizationId).in('id', batch),
   )));
   const cveError = cveRecords.find(({ error }) => error)?.error;
   const endpointError = endpointRecords.find(({ error }) => error)?.error;
@@ -156,9 +121,10 @@ export async function GET(request: NextRequest) {
       .map((assignment) => cveIdByRecordId.get(assignment.cve_id))
       .filter((id): id is string => Boolean(id))));
     const batchEndpointIds = Array.from(new Set(assignmentBatch.map((assignment) => assignment.endpoint_id)));
-    const result = await fetchAllPages((start, end) => supabaseAdmin
+    const result = await fetchAllPages((start, end) => client
       .from('vulnerabilities')
       .select('id, cve_id, description, severity, cvss_score, status, endpoint_id, discovered_date, source_id, reference_urls, affected_packages', { count: 'exact' })
+      .eq('organization_id', principal.organizationId)
       .eq('source', 'osv')
       .in('cve_id', batchCveIds)
       .in('endpoint_id', batchEndpointIds)
@@ -175,7 +141,7 @@ export async function GET(request: NextRequest) {
     [assignment.assigned_to, assignment.triaged_by].filter((id): id is string => Boolean(id)),
   )));
   const userResults = await Promise.all(chunks(userIds, BATCH_SIZE).map((batch) =>
-    supabaseAdmin.from('users').select('id, email, full_name').in('id', batch),
+    client.from('users').select('id, email, full_name').eq('organization_id', principal.organizationId).in('id', batch),
   ));
   const userError = userResults.find(({ error }) => error)?.error;
   if (userError) return responseForDatabaseError(userError);

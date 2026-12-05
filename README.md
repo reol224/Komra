@@ -75,9 +75,19 @@ accounts can still sign in. Checkout and automatic checkout provisioning are
 paused until customer isolation is implemented.
 Direct global permission editing is also unavailable until an authorized,
 organization-scoped replacement is implemented.
-The optional legacy-data owner designation identifies a verified Auth account;
-it does not assign or isolate any existing data. The designated Auth account
-cannot be deleted until an operator removes or changes the designation.
+The legacy-data owner designation identifies a verified Auth account. The
+organization isolation migration assigns existing application records to a
+legacy organization and places the built-in demo accounts in a separate demo
+organization. Apply the migration and deploy the matching application together;
+back up and verify the database first. The designated Auth account cannot be
+deleted until an operator removes or changes the designation.
+
+The existing `KOMRA_AGENT_API_KEY` is bound to the legacy organization after
+the isolation migration. Organization administrators can create and revoke
+separate agent credentials through `/api/admin/agent-credentials`; a new key
+is returned only once. Existing push subscriptions are deactivated during the
+migration and must be subscribed again. User and session management remain
+read-only until secure organization-scoped mutation workflows are implemented.
 
 ### 5. Run Development Server
 

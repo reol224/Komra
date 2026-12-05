@@ -123,11 +123,11 @@ describe("endpoint OS logs", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains when host logs are restricted to the designated owner", async () => {
+  it("explains when host logs require an organization administrator", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
     render(<EndpointOsLogs />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Host logs are restricted to the designated data owner.",
+      "Organization administrator access is required to view host logs.",
     );
   });
 });
