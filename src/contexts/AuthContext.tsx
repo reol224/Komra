@@ -171,35 +171,82 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
-    /** Restores the cached user and identifies its matching authentication session. */
+    /** Restores a cached user only after verifying the corresponding session. */
     const restoreUser = async () => {
       const demoUser = localStorage.getItem("demo_user");
       const storedUser = demoUser ?? localStorage.getItem("user");
       if (storedUser) {
-        let userData: User;
+        let cachedUser: User;
         try {
-          userData = JSON.parse(storedUser) as User;
+          cachedUser = JSON.parse(storedUser) as User;
         } catch (error) {
-          console.error("Error parsing demo user:", error);
+          console.error("Error parsing saved user:", error);
           localStorage.removeItem("demo_user");
+          localStorage.removeItem("user");
           if (isMounted) setLoading(false);
           return;
         }
 
-        let authMethod = userData.authMethod;
-        if (authMethod !== "demo" && authMethod !== "supabase") {
-          const { data: { session }, error } = await supabase.auth.getSession();
-          if (error) {
-            console.error("Unable to identify the restored authentication session:", error);
+        const authMethod = demoUser ? "demo" : "supabase";
+        let profile: {
+          id: string;
+          email: string;
+          full_name?: string | null;
+          role: UserRole;
+          mfa_enabled?: boolean;
+          last_activity?: string;
+        };
+        if (authMethod === "demo") {
+          const response = await fetch("/api/auth/demo-session", {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (response.status === 401) {
+            localStorage.removeItem("demo_user");
+            localStorage.removeItem("user");
             if (isMounted) setLoading(false);
             return;
           }
-          const isSupabaseUser =
-            session?.user.email?.toLowerCase() === userData.email.toLowerCase();
-          authMethod = isSupabaseUser ? "supabase" : "demo";
+          if (!response.ok) throw new Error("Unable to verify the demo session.");
+          const result = await response.json() as { user: typeof profile };
+          if (!result.user?.id || !result.user.email || !roleHierarchy[result.user.role]) {
+            throw new Error("Invalid demo session response.");
+          }
+          profile = result.user;
+        } else {
+          const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
+          if (authError && authError.name !== "AuthSessionMissingError" &&
+              authError.status !== 401 && authError.status !== 403) {
+            throw authError;
+          }
+          if (authError || !authUser) {
+            localStorage.removeItem("user");
+            if (isMounted) setLoading(false);
+            return;
+          }
+          const { data: profileId, error: profileIdError } =
+            await supabase.rpc("resolve_authenticated_application_user");
+          if (profileIdError) throw profileIdError;
+          if (!profileId) {
+            localStorage.removeItem("user");
+            if (isMounted) setLoading(false);
+            return;
+          }
+          const { data, error } = await supabase
+            .from("users")
+            .select("id, email, full_name, role, mfa_enabled, last_activity")
+            .eq("id", profileId)
+            .single();
+          if (error) throw error;
+          if (!data || !roleHierarchy[data.role as UserRole]) throw new Error("Invalid user profile.");
+          profile = data;
         }
         const restoredUser: User = {
-          ...userData,
+          ...profile,
+          full_name: profile.full_name ?? undefined,
+          session_timeout: getSessionTimeoutByRole(profile.role),
+          session_id: cachedUser.id === profile.id ? cachedUser.session_id || "" : "",
           authMethod,
         };
         if (isMounted) setUser(restoredUser);
@@ -209,13 +256,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (restoredUser.authMethod === "supabase") {
           localStorage.removeItem("demo_user");
         }
-        void refreshUserFromDB(restoredUser.id, restoredUser);
       }
 
       if (isMounted) setLoading(false);
     };
     void restoreUser().catch((error) => {
-      console.error("Unable to restore the saved user session:", error);
+      console.warn("Unable to restore the saved user session:", error);
+      if (isMounted) toast({
+        title: "Unable to restore your session",
+        description: "Please sign in again. If the problem continues, try again later.",
+        variant: "destructive",
+      });
       if (isMounted) setLoading(false);
     });
     return () => {

@@ -1,0 +1,48 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  single: vi.fn(),
+  signOut: vi.fn(),
+  user: { id: 'user-1', role: 'admin' },
+}));
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({
+    user: mocks.user,
+    refreshUser: vi.fn(),
+    signOut: mocks.signOut,
+  }),
+}));
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    from: () => ({ select: () => ({ eq: () => ({ single: mocks.single }) }) }),
+  },
+}));
+vi.mock('@/components/auth/MFASetup', () => ({ MFASetup: () => <p>MFA setup</p> }));
+
+import { MFAEnforcementGuard } from '@/components/auth/MFAEnforcementGuard';
+
+describe('MFAEnforcementGuard', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('blocks the dashboard and offers sign-in when the security check fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.single.mockResolvedValue({ data: null, error: { message: 'Session unavailable' } });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to check security settings');
+    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to sign in' }));
+    expect(mocks.signOut).toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('retries the security check without bypassing the result', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.single.mockResolvedValueOnce({ data: null, error: { message: 'Unavailable' } })
+      .mockResolvedValueOnce({ data: { mfa_enabled: true }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Dashboard')).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});

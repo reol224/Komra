@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Shield } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { Button } from "@/components/ui/button";
 
 interface MFAEnforcementGuardProps {
   children: React.ReactNode;
@@ -24,17 +25,20 @@ interface MFAEnforcementGuardProps {
 const MFA_REQUIRED_ROLES = ["admin", "analyst"];
 
 export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, signOut } = useAuth();
   const [mfaRequired, setMfaRequired] = useState(false);
   const [showViewerDialog, setShowViewerDialog] = useState(false);
   const [setupMFA, setSetupMFA] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [checkError, setCheckError] = useState(false);
 
   useEffect(() => {
     checkMFAStatus();
   }, [user]);
 
   const checkMFAStatus = async () => {
+    setLoading(true);
+    setCheckError(false);
     if (!user) {
       setLoading(false);
       return;
@@ -49,9 +53,7 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
         .single();
 
       if (error) {
-        console.error("Error checking MFA status:", error);
-        setLoading(false);
-        return;
+        throw error;
       }
 
       const mfaEnabled = data?.mfa_enabled || false;
@@ -72,7 +74,8 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
         setShowViewerDialog(false);
       }
     } catch (error) {
-      console.error("Error in MFA check:", error);
+      console.warn("Unable to check MFA status:", error);
+      setCheckError(true);
     } finally {
       setLoading(false);
     }
@@ -108,6 +111,20 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
           <p className="text-gray-600">Checking security settings...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (checkError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center space-y-4" role="alert">
+          <p>Unable to check security settings. Please try again or return to sign in.</p>
+          <div className="flex justify-center gap-2">
+            <Button onClick={() => void checkMFAStatus()}>Retry</Button>
+            <Button variant="outline" onClick={() => void signOut()}>Return to sign in</Button>
+          </div>
         </div>
       </div>
     );

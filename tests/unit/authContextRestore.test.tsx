@@ -1,5 +1,19 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+
+const mocks = vi.hoisted(() => ({
+  getUser: vi.fn(),
+  rpc: vi.fn(),
+  from: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getUser: mocks.getUser }, rpc: mocks.rpc, from: mocks.from },
+}));
+vi.mock('@/lib/auditLogger', () => ({ auditLogger: { log: vi.fn() } }));
+vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
+
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 
 function RestoredUser() {
@@ -8,50 +22,71 @@ function RestoredUser() {
 }
 
 function renderWithStoredUsers() {
-  return render(
-    <AuthProvider>
-      <RestoredUser />
-    </AuthProvider>,
-  );
+  return render(<AuthProvider><RestoredUser /></AuthProvider>);
 }
 
 describe('AuthProvider cached user restoration', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     localStorage.clear();
+    mocks.getUser.mockResolvedValue({ data: { user: { id: 'auth-user' } }, error: null });
+    mocks.rpc.mockResolvedValue({ data: 'regular-user', error: null });
+    mocks.from.mockReturnValue({
+      select: () => ({ eq: () => ({ single: async () => ({
+        data: { id: 'regular-user', email: 'analyst@example.com', role: 'analyst' },
+        error: null,
+      }) }) }),
+    });
   });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it('restores a regular user when the demo-user key is absent', async () => {
+  it('restores a regular user only after verifying the session and profile', async () => {
     localStorage.setItem('user', JSON.stringify({
-      id: 'regular-user',
-      email: 'analyst@example.com',
-      role: 'analyst',
-      session_id: '',
-      authMethod: 'supabase',
+      id: 'regular-user', email: 'stale@example.com', role: 'admin', session_id: '', authMethod: 'supabase',
     }));
-
     renderWithStoredUsers();
-
     expect(await screen.findByText('analyst@example.com')).toBeInTheDocument();
+    expect(mocks.getUser).toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledWith('resolve_authenticated_application_user');
   });
 
-  it('prefers the demo user when both cached user keys exist', async () => {
-    localStorage.setItem('user', JSON.stringify({
-      id: 'regular-user',
-      email: 'analyst@example.com',
-      role: 'analyst',
-      session_id: '',
-      authMethod: 'supabase',
-    }));
-    localStorage.setItem('demo_user', JSON.stringify({
-      id: 'demo-user',
-      email: 'admin@komra.security',
-      role: 'admin',
-      session_id: '',
-      authMethod: 'demo',
-    }));
-
+  it('returns to sign-in for an expired regular session', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    mocks.getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthSessionMissingError' } });
     renderWithStoredUsers();
+    expect(await screen.findByText('Signed out')).toBeInTheDocument();
+    expect(localStorage.getItem('user')).toBeNull();
+  });
 
+  it('restores the demo identity returned by the server, not the cached identity', async () => {
+    localStorage.setItem('demo_user', JSON.stringify({
+      id: 'stale-user', email: 'stale@example.com', role: 'admin', session_id: '', authMethod: 'demo',
+    }));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({ user: { id: 'demo-user', email: 'admin@komra.security', role: 'admin' } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWithStoredUsers();
     expect(await screen.findByText('admin@komra.security')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/demo-session', expect.objectContaining({ method: 'GET' }));
+  });
+
+  it('returns to sign-in when a cached demo session has expired', async () => {
+    localStorage.setItem('demo_user', JSON.stringify({ id: 'demo-user', authMethod: 'demo' }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+    renderWithStoredUsers();
+    expect(await screen.findByText('Signed out')).toBeInTheDocument();
+    expect(localStorage.getItem('demo_user')).toBeNull();
+  });
+
+  it('reports session verification failures rather than showing a cached dashboard', async () => {
+    localStorage.setItem('demo_user', JSON.stringify({ id: 'demo-user', authMethod: 'demo' }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500 }));
+    const consoleWarning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    renderWithStoredUsers();
+    expect(await screen.findByText('Signed out')).toBeInTheDocument();
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Unable to restore your session' }));
+    consoleWarning.mockRestore();
   });
 });

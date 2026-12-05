@@ -33,6 +33,44 @@ function clearSessionCookie(response: NextResponse): NextResponse {
   return response;
 }
 
+/** Restores a demo identity only while its server-side session remains valid. */
+export async function GET(request: NextRequest) {
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const headers = { 'Cache-Control': 'no-store' };
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return NextResponse.json({ error: 'Session expired.' }, { status: 401, headers });
+  }
+
+  const { data: session, error: sessionError } = await supabase
+    .from('application_sessions')
+    .select('user_id')
+    .eq('token_hash', hashToken(token))
+    .is('revoked_at', null)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (sessionError) {
+    console.error('Unable to verify demo session:', sessionError);
+    return NextResponse.json({ error: 'Unable to verify session.' }, { status: 500, headers });
+  }
+  if (!session) {
+    return clearSessionCookie(NextResponse.json({ error: 'Session expired.' }, { status: 401, headers }));
+  }
+
+  const { data: user, error: userError } = await supabase
+    .from('users')
+    .select('id, email, full_name, role, mfa_enabled, last_activity')
+    .eq('id', session.user_id)
+    .maybeSingle();
+  if (userError) {
+    console.error('Unable to load demo session user:', userError);
+    return NextResponse.json({ error: 'Unable to verify session.' }, { status: 500, headers });
+  }
+  if (!user || !DEMO_ACCOUNT_EMAILS.has(user.email) || !sessionDurations[user.role]) {
+    return clearSessionCookie(NextResponse.json({ error: 'Session expired.' }, { status: 401, headers }));
+  }
+  return NextResponse.json({ user }, { headers });
+}
+
 /** Verifies demo credentials, creates a session, and best-effort records login time. */
 export async function POST(request: NextRequest) {
   let credentials: unknown;

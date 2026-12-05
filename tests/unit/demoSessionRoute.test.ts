@@ -10,7 +10,7 @@ vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ from: mockFrom, rpc: mockRpc }),
 }));
 
-import { DELETE, POST } from '@/app/api/auth/demo-session/route';
+import { DELETE, GET, POST } from '@/app/api/auth/demo-session/route';
 
 describe('demo session API', () => {
   const insert = vi.fn();
@@ -23,6 +23,13 @@ describe('demo session API', () => {
   };
   const userUpdateQuery = {
     eq: vi.fn(),
+  };
+  const sessionLookup = {
+    select: vi.fn(),
+    eq: vi.fn(),
+    is: vi.fn(),
+    gt: vi.fn(),
+    maybeSingle: vi.fn(),
   };
 
   beforeEach(() => {
@@ -44,6 +51,11 @@ describe('demo session API', () => {
     sessionUpdate.eq.mockReturnThis();
     sessionUpdate.is.mockResolvedValue({ error: null });
     userUpdateQuery.eq.mockResolvedValue({ error: null });
+    sessionLookup.select.mockReturnThis();
+    sessionLookup.eq.mockReturnThis();
+    sessionLookup.is.mockReturnThis();
+    sessionLookup.gt.mockReturnThis();
+    sessionLookup.maybeSingle.mockResolvedValue({ data: { user_id: 'analyst-1' }, error: null });
     mockFrom.mockImplementation((table: string) => {
       if (table === 'users') {
         return {
@@ -53,10 +65,45 @@ describe('demo session API', () => {
           maybeSingle,
         };
       }
-      if (table === 'application_sessions') return { insert, update };
+      if (table === 'application_sessions') return { insert, update, ...sessionLookup };
       throw new Error(`Unexpected table: ${table}`);
     });
     mockRpc.mockResolvedValue({ data: true, error: null });
+  });
+
+  it('restores a valid demo session using its hashed cookie and active-session filters', async () => {
+    const request = new NextRequest('http://localhost/api/auth/demo-session', {
+      headers: { Cookie: `komra_demo_session=${'a'.repeat(43)}` },
+    });
+    const response = await GET(request);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect((await response.json()).user.id).toBe('analyst-1');
+    expect(sessionLookup.eq).toHaveBeenCalledWith('token_hash', expect.stringMatching(/^[0-9a-f]{64}$/));
+    expect(sessionLookup.is).toHaveBeenCalledWith('revoked_at', null);
+    expect(sessionLookup.gt).toHaveBeenCalledWith('expires_at', expect.any(String));
+  });
+
+  it('rejects missing and expired demo sessions', async () => {
+    const missing = await GET(new NextRequest('http://localhost/api/auth/demo-session'));
+    expect(missing.status).toBe(401);
+    sessionLookup.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    const expired = await GET(new NextRequest('http://localhost/api/auth/demo-session', {
+      headers: { Cookie: `komra_demo_session=${'a'.repeat(43)}` },
+    }));
+    expect(expired.status).toBe(401);
+    expect(expired.headers.get('set-cookie')).toContain('Max-Age=0');
+  });
+
+  it('reports database errors instead of treating them as expired sessions', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionLookup.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: 'unavailable' } });
+    const response = await GET(new NextRequest('http://localhost/api/auth/demo-session', {
+      headers: { Cookie: `komra_demo_session=${'a'.repeat(43)}` },
+    }));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('set-cookie')).toBeNull();
+    consoleError.mockRestore();
   });
 
   it('creates an HttpOnly application session only after password verification', async () => {
