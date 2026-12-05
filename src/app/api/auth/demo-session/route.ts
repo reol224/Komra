@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { DEMO_ACCOUNT_EMAILS } from '@/lib/demoAccounts';
 
 const SESSION_COOKIE = 'komra_demo_session';
 const sessionDurations: Record<string, number> = {
@@ -52,6 +53,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid sign-in request.' }, { status: 400 });
   }
   const { email, password } = credentials;
+  if (!DEMO_ACCOUNT_EMAILS.has(email)) {
+    return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+  }
 
   const { data: user, error: userError } = await supabase
     .from('users')

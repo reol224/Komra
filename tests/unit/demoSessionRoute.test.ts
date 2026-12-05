@@ -111,6 +111,21 @@ describe('demo session API', () => {
     expect(userUpdate).not.toHaveBeenCalled();
   });
 
+  it('rejects non-demo accounts before looking up or verifying their passwords', async () => {
+    const request = new NextRequest('http://localhost/api/auth/demo-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: 'valid-password' }),
+    });
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(401);
+    expect(mockFrom).not.toHaveBeenCalled();
+    expect(mockRpc).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
   it('does not update login timestamps when the previous session cannot be revoked', async () => {
     sessionUpdate.is.mockResolvedValueOnce({ error: { message: 'database unavailable' } });
     const request = new NextRequest('http://localhost/api/auth/demo-session', {

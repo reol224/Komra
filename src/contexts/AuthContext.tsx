@@ -6,6 +6,7 @@ import { SessionManagementService } from "@/lib/sessionManagementService";
 import { auditLogger } from "@/lib/auditLogger";
 import { ToastAction } from "@/components/ui/toast";
 import { toast } from "@/components/ui/use-toast";
+import { DEMO_ACCOUNT_EMAILS } from "@/lib/demoAccounts";
 
 export type UserRole = "admin" | "analyst" | "viewer";
 
@@ -32,31 +33,6 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-// Demo users for testing
-const DEMO_USERS = {
-  "admin@komra.security": {
-    id: "550e8400-e29b-41d4-a716-446655440001",
-    email: "admin@komra.security",
-    full_name: "Alice Johnson",
-    role: "admin" as UserRole,
-    mfa_enabled: false,
-  },
-  "analyst@komra.security": {
-    id: "22222222-2222-2222-2222-222222222222",
-    email: "analyst@komra.security",
-    full_name: "Analyst User",
-    role: "analyst" as UserRole,
-    mfa_enabled: false,
-  },
-  "viewer@komra.security": {
-    id: "33333333-3333-3333-3333-333333333333",
-    email: "viewer@komra.security",
-    full_name: "Viewer User",
-    role: "viewer" as UserRole,
-    mfa_enabled: false,
-  },
-};
 
 const roleHierarchy: Record<UserRole, number> = {
   viewer: 1,
@@ -256,9 +232,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /** Signs in through the demo application session or Supabase Auth. */
   const signIn = async (email: string, password: string) => {
     // Check if it's a demo user
-    const demoUser = DEMO_USERS[email as keyof typeof DEMO_USERS];
-
-    if (demoUser) {
+    if (DEMO_ACCOUNT_EMAILS.has(email)) {
       const response = await fetch("/api/auth/demo-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
