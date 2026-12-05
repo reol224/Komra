@@ -75,6 +75,9 @@ accounts can still sign in. Checkout and automatic checkout provisioning are
 paused until customer isolation is implemented.
 Direct global permission editing is also unavailable until an authorized,
 organization-scoped replacement is implemented.
+The optional legacy-data owner designation identifies a verified Auth account;
+it does not assign or isolate any existing data. The designated Auth account
+cannot be deleted until an operator removes or changes the designation.
 
 ### 5. Run Development Server
 
