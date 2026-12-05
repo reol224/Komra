@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -23,6 +24,19 @@ function RestoredUser() {
 
 function renderWithStoredUsers() {
   return render(<AuthProvider><RestoredUser /></AuthProvider>);
+}
+
+function DemoLogin() {
+  const { signIn, loading } = useAuth();
+  const [message, setMessage] = useState('');
+  if (loading) return <p>Loading</p>;
+  return (
+    <>
+      <button onClick={() => void signIn('admin@komra.security', 'password123')
+        .catch((error: Error) => setMessage(error.message))}>Demo sign in</button>
+      <p>{message}</p>
+    </>
+  );
 }
 
 describe('AuthProvider cached user restoration', () => {
@@ -88,5 +102,14 @@ describe('AuthProvider cached user restoration', () => {
     expect(await screen.findByText('Signed out')).toBeInTheDocument();
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Unable to restore your session' }));
     consoleWarning.mockRestore();
+  });
+
+  it('explains why new demo sign-in is unavailable without creating a session', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AuthProvider><DemoLogin /></AuthProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Demo sign in' }));
+    expect(await screen.findByText('Demo access is temporarily unavailable until organization isolation is verified.')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

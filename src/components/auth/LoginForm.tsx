@@ -102,7 +102,7 @@ function LoginForm() {
         </div>
 
         <p className="relative border-t border-white/10 pt-5 text-sm text-slate-400">
-          Protected with role-based access and multi-factor authentication.
+          Security controls are being updated.
         </p>
       </aside>
 
@@ -228,8 +228,8 @@ function LoginForm() {
                     <p className="font-medium text-slate-900">
                       Enhanced security
                     </p>
-                    <p>• MFA is required for administrators and analysts</p>
-                    <p>• MFA is recommended for viewers</p>
+                    <p>• Demo accounts do not use MFA</p>
+                    <p>• Secure MFA setup for other accounts is not yet available</p>
                     <p>• Session timeouts help protect accounts</p>
                   </div>
                 </div>

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { DEMO_DATA_ACCESS_AVAILABLE } from "@/lib/demoAccounts";
 
 const SESSION_COOKIE = "komra_demo_session";
 const MAX_BODY_BYTES = 10_000_000;
@@ -15,6 +16,9 @@ async function forward(request: NextRequest): Promise<Response> {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
     return NextResponse.json({ error: "A valid demo session is required." }, { status: 401 });
+  }
+  if (!DEMO_DATA_ACCESS_AVAILABLE) {
+    return NextResponse.json({ error: "Demo data access is temporarily unavailable." }, { status: 503 });
   }
 
   const prefix = "/api/supabase-rest/";

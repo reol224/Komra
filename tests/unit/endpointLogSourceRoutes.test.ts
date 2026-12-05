@@ -81,8 +81,8 @@ beforeEach(() => {
 });
 
 describe("endpoint log source APIs", () => {
-  it("denies invalid demo sessions and users without membership access to host logs and settings", async () => {
-    const cookieHeaders = { cookie: "komra_demo_session=demo-token" };
+  it("blocks demo sessions and users without membership access to host logs and settings", async () => {
+    const cookieHeaders = { cookie: `komra_demo_session=${"a".repeat(43)}` };
     const demoGet = await getEndpointLogs(
       new NextRequest("http://localhost/api/admin/endpoint-logs", { headers: cookieHeaders }),
     );

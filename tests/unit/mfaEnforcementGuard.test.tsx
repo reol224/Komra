@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   single: vi.fn(),
   signOut: vi.fn(),
-  user: { id: 'user-1', role: 'admin' },
+  user: { id: 'user-1', role: 'admin', authMethod: 'supabase' },
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -23,7 +23,19 @@ vi.mock('@/components/auth/MFASetup', () => ({ MFASetup: () => <p>MFA setup</p> 
 import { MFAEnforcementGuard } from '@/components/auth/MFAEnforcementGuard';
 
 describe('MFAEnforcementGuard', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.user.authMethod = 'supabase';
+  });
+
+  it('does not request demo MFA and blocks the dashboard pending isolation', () => {
+    mocks.user.authMethod = 'demo';
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(screen.getByRole('alert')).toHaveTextContent('organization isolation is verified');
+    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
+    expect(screen.queryByText('MFA setup')).not.toBeInTheDocument();
+    expect(mocks.single).not.toHaveBeenCalled();
+  });
 
   it('blocks the dashboard and offers sign-in when the security check fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

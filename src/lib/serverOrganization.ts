@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
+import { DEMO_DATA_ACCESS_AVAILABLE } from "@/lib/demoAccounts";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -33,6 +34,7 @@ export async function resolveOrganizationPrincipal(
     if (error || !user?.email || !user.email_confirmed_at) return null;
     authUserId = user.id;
   } else {
+    if (!DEMO_DATA_ACCESS_AVAILABLE) return null;
     const token = request.cookies.get("komra_demo_session")?.value;
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     const { data: session, error } = await supabaseAdmin

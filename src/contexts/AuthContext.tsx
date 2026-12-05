@@ -6,7 +6,7 @@ import { SessionManagementService } from "@/lib/sessionManagementService";
 import { auditLogger } from "@/lib/auditLogger";
 import { ToastAction } from "@/components/ui/toast";
 import { toast } from "@/components/ui/use-toast";
-import { DEMO_ACCOUNT_EMAILS } from "@/lib/demoAccounts";
+import { DEMO_ACCOUNT_EMAILS, DEMO_DATA_ACCESS_AVAILABLE } from "@/lib/demoAccounts";
 
 export type UserRole = "admin" | "analyst" | "viewer";
 
@@ -284,6 +284,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = async (email: string, password: string) => {
     // Check if it's a demo user
     if (DEMO_ACCOUNT_EMAILS.has(email)) {
+      if (!DEMO_DATA_ACCESS_AVAILABLE) {
+        throw new Error("Demo access is temporarily unavailable until organization isolation is verified.");
+      }
       const response = await fetch("/api/auth/demo-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

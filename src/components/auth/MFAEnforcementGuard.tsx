@@ -16,6 +16,7 @@ import {
 import { Shield } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
+import { DEMO_DATA_ACCESS_AVAILABLE } from "@/lib/demoAccounts";
 
 interface MFAEnforcementGuardProps {
   children: React.ReactNode;
@@ -39,6 +40,10 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
   const checkMFAStatus = async () => {
     setLoading(true);
     setCheckError(false);
+    if (user?.authMethod === "demo") {
+      setLoading(false);
+      return;
+    }
     if (!user) {
       setLoading(false);
       return;
@@ -104,6 +109,18 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
   const handleRemindLater = () => {
     setShowViewerDialog(false);
   };
+
+  if (user?.authMethod === "demo") {
+    if (DEMO_DATA_ACCESS_AVAILABLE) return <>{children}</>;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center space-y-4" role="alert">
+          <p>Demo dashboard access is temporarily unavailable until organization isolation is verified.</p>
+          <Button variant="outline" onClick={() => void signOut()}>Return to sign in</Button>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

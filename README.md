@@ -70,8 +70,12 @@ supabase db push
 
 New-account setup is temporarily unavailable while its authorization is being
 secured. Direct client writes to user profiles are also disabled: user
-management and MFA setup require a secure server-side replacement. Existing demo
-accounts can still sign in. Checkout and automatic checkout provisioning are
+management and MFA setup require a secure server-side replacement. Demo
+accounts do not use MFA; demo sign-in in the UI, their dashboard, and
+application data APIs are disabled until organization isolation has been
+verified. This application-level block does not protect a database that still
+permits direct anonymous access.
+Checkout and automatic checkout provisioning are
 paused until customer isolation is implemented.
 Direct global permission editing is also unavailable until an authorized,
 organization-scoped replacement is implemented.
