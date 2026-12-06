@@ -27,14 +27,6 @@ export async function POST(request: NextRequest) {
     if (!principal) {
       return NextResponse.json({ success: false, error: 'Sign in to manage notifications.' }, { status: 401 });
     }
-    // Check if VAPID keys are configured
-    if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
-      return NextResponse.json({
-        success: false,
-        error: 'Push notifications not configured. VAPID keys missing.'
-      }, { status: 503 });
-    }
-
     const body: unknown = await request.json();
     if (!isRecord(body)) {
       return NextResponse.json({ success: false, error: 'Invalid request.' }, { status: 400 });
@@ -43,6 +35,9 @@ export async function POST(request: NextRequest) {
 
     switch (action) {
       case 'subscribe':
+        if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+          return NextResponse.json({ success: false, error: 'Push notifications not configured. VAPID keys missing.' }, { status: 503 });
+        }
         if (!isRecord(subscription) || typeof subscription.endpoint !== 'string'
           || !isRecord(subscription.keys) || typeof subscription.keys.p256dh !== 'string'
           || typeof subscription.keys.auth !== 'string'
@@ -62,6 +57,9 @@ export async function POST(request: NextRequest) {
         return await handleUnsubscribe(subscription.endpoint, principal);
       
       case 'send':
+        if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+          return NextResponse.json({ success: false, error: 'Push notifications not configured. VAPID keys missing.' }, { status: 503 });
+        }
         if (principal.role !== 'admin') {
           return NextResponse.json({ success: false, error: 'Administrator access is required.' }, { status: 403 });
         }
@@ -71,6 +69,9 @@ export async function POST(request: NextRequest) {
         return await handleSendNotification(notification, principal.organizationId);
       
       case 'trigger-security':
+        if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+          return NextResponse.json({ success: false, error: 'Push notifications not configured. VAPID keys missing.' }, { status: 503 });
+        }
         if (principal.role !== 'admin') {
           return NextResponse.json({ success: false, error: 'Administrator access is required.' }, { status: 403 });
         }
@@ -96,33 +97,25 @@ export async function POST(request: NextRequest) {
 
 async function handleSubscribe(subscription: SubscriptionInput, principal: OrganizationPrincipal) {
   try {
-    // Store subscription in database
-    const { data, error } = await supabase
-      .from('push_subscriptions')
-      .upsert({
-        organization_id: principal.organizationId,
-        application_user_id: principal.userId,
-        endpoint: subscription.endpoint,
-        p256dh_key: subscription.keys.p256dh,
-        auth_key: subscription.keys.auth,
-        user_agent: subscription.userAgent || 'unknown',
-        is_active: true
-      }, {
-        onConflict: 'organization_id,application_user_id,endpoint'
-      })
-      .select()
-      .single();
+    const { data, error } = await supabase.rpc('activate_organization_push_subscription', {
+      p_organization_id: principal.organizationId,
+      p_user_id: principal.userId,
+      p_endpoint: subscription.endpoint,
+      p_p256dh_key: subscription.keys.p256dh,
+      p_auth_key: subscription.keys.auth,
+      p_user_agent: subscription.userAgent || 'unknown',
+    });
 
     if (error) {
       throw new Error(`Failed to save subscription: ${error.message}`);
     }
 
-    console.log('✅ Push subscription saved:', data.id);
+    if (typeof data !== 'string') throw new Error('Failed to save subscription: missing subscription ID');
 
     return NextResponse.json({
       success: true,
       message: 'Subscription saved successfully',
-      subscriptionId: data.id
+      subscriptionId: data
     });
   } catch (error) {
     console.error('Error saving subscription:', error);

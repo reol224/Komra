@@ -4,8 +4,10 @@ BEGIN;
 
 SELECT extensions.plan(5);
 
-INSERT INTO public.users (id, email, full_name, role)
-VALUES ('bbbbbbbb-1111-4111-8111-111111111111', 'password-test@komra.test', 'Password Test', 'viewer');
+INSERT INTO public.users (id, email, full_name, role, organization_id)
+SELECT 'bbbbbbbb-1111-4111-8111-111111111111', 'password-test@komra.test',
+  'Password Test', 'viewer', organization_id
+FROM public.legacy_data_organization WHERE singleton;
 
 DO $$
 BEGIN

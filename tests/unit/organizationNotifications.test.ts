@@ -5,11 +5,12 @@ const mocks = vi.hoisted(() => ({
   principal: vi.fn(),
   from: vi.fn(),
   send: vi.fn(),
+  rpc: vi.fn(),
 }));
 
 vi.mock("@/lib/serverOrganization", () => ({
   resolveOrganizationPrincipal: mocks.principal,
-  supabaseAdmin: { from: mocks.from },
+  supabaseAdmin: { from: mocks.from, rpc: mocks.rpc },
 }));
 vi.mock("web-push", () => ({
   default: { setVapidDetails: vi.fn(), sendNotification: mocks.send },
@@ -60,5 +61,36 @@ describe("organization notification authorization", () => {
     expect(query.eq).toHaveBeenCalledWith("organization_id", "org-a");
     expect(query.eq).toHaveBeenCalledWith("is_active", true);
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("uses the verified principal to atomically activate a subscription", async () => {
+    mocks.principal.mockResolvedValue({ userId: "user", organizationId: "org-a", role: "viewer" });
+    mocks.rpc.mockResolvedValue({ data: "subscription-id", error: null });
+    const response = await POST(request({
+      action: "subscribe",
+      subscription: { endpoint: "https://push.example.test/device", keys: { p256dh: "key", auth: "auth" } },
+    }));
+    expect(response.status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith("activate_organization_push_subscription", expect.objectContaining({
+      p_organization_id: "org-a",
+      p_user_id: "user",
+      p_endpoint: "https://push.example.test/device",
+    }));
+  });
+
+  it("allows unsubscribe even when VAPID is not configured", async () => {
+    vi.stubEnv("VAPID_PRIVATE_KEY", "");
+    mocks.principal.mockResolvedValue({ userId: "user", organizationId: "org-a", role: "viewer" });
+    const query = {
+      update: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      then: (resolve: (value: object) => void) => resolve({ error: null }),
+    };
+    mocks.from.mockReturnValue(query);
+    const response = await POST(request({ action: "unsubscribe", subscription: { endpoint: "endpoint" } }));
+    expect(response.status).toBe(200);
+    expect(query.eq).toHaveBeenCalledWith("organization_id", "org-a");
+    expect(query.eq).toHaveBeenCalledWith("application_user_id", "user");
+    expect(query.eq).toHaveBeenCalledWith("endpoint", "endpoint");
   });
 });

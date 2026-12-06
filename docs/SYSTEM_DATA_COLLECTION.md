@@ -20,7 +20,7 @@ The API endpoint defaults to `http://localhost:3000/api/agent/ingest`. For local
 
 Run the updated agent once to register and report its OS log status. In Dashboard Settings, enable the desired supported sources for each reporting endpoint; all sources default to disabled. Schedule the agent to run at least daily. The agent fetches its endpoint's settings before collecting OS logs and stops the run if it cannot retrieve them. Changes take effect on the next run; a run already in progress may have read events before a source was disabled. The server stores events only for sources enabled at ingestion time, including events submitted by older agents.
 
-Collection output does not confirm ingestion; wait for the agent's success message. Each run collects up to 500 events per enabled source from the preceding 24 hours; delayed or missed runs can therefore leave gaps. An old agent may still read and transmit disabled-source events even though the server will not store them, so update all deployed agents.
+Collection output does not confirm ingestion; wait for the agent's success message. Each run collects up to 500 events per enabled source from the preceding 24 hours; delayed or missed runs can therefore leave gaps. macOS collection also retains at most 8 MiB of recent raw events. An old agent may still read and transmit disabled-source events even though the server will not store them, so update all deployed agents.
 
 ## OS event sources
 

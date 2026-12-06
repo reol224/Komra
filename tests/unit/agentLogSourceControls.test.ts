@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Readable } from "node:stream";
 
 const KomraAgent = require("../../scripts/komra-agent.js");
 
@@ -9,6 +10,22 @@ describe("agent host log controls", () => {
     const agent = new KomraAgent({ apiKey: "test" });
     expect(agent.normalizeLogSeverity("0")).toBe("critical");
     expect(agent.normalizeLogSeverity("3")).toBe("high");
+  });
+
+  it("streams macOS rows and retains at most the newest 500 within the buffer", async () => {
+    const agent = new KomraAgent({ apiKey: "test" });
+    const rows = Array.from({ length: 700 }, (_, index) => JSON.stringify({ index, text: "é" }));
+    const input = Buffer.from(rows.join("\n") + "\n");
+    const result = await agent.readMacLogRows(Readable.from([input.subarray(0, 37), input.subarray(37)]));
+    expect(result).toHaveLength(500);
+    expect(result[0].index).toBe(200);
+    expect(result[499].index).toBe(699);
+  });
+
+  it("bounds a single oversized macOS log row", async () => {
+    const agent = new KomraAgent({ apiKey: "test" });
+    await expect(agent.readMacLogRows(Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 120)])))
+      .rejects.toThrow("exceeds the collection buffer");
   });
 
   it("collects only enabled sources for its OS", async () => {

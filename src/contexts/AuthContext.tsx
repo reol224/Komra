@@ -7,6 +7,7 @@ import { auditLogger } from "@/lib/auditLogger";
 import { ToastAction } from "@/components/ui/toast";
 import { toast } from "@/components/ui/use-toast";
 import { DEMO_ACCOUNT_EMAILS, DEMO_DATA_ACCESS_AVAILABLE } from "@/lib/demoAccounts";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
 
 export type UserRole = "admin" | "analyst" | "viewer";
 
@@ -92,6 +93,16 @@ function logAuthenticationEvent(
 function persistUser(key: "demo_user" | "user", user: User) {
   const { mfa_enabled: _mfaEnabled, ...persistedUser } = user;
   localStorage.setItem(key, JSON.stringify(persistedUser));
+}
+
+async function clearBrowserPushForAccountSwitch() {
+  if (!("serviceWorker" in navigator)) return;
+  const registration = await navigator.serviceWorker.getRegistration();
+  const subscription = await registration?.pushManager.getSubscription();
+  if (subscription) {
+    if (!await subscription.unsubscribe()) throw new Error("Unable to disconnect browser notifications before switching accounts.");
+    window.dispatchEvent(new Event("komra:push-unsubscribed"));
+  }
 }
 
 /** Provides authenticated user state and restores the correct session flow. */
@@ -303,12 +314,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         error?: string;
       };
       if (!response.ok || !result.user) {
-        logAuthenticationEvent("USER_LOGIN_FAILED", email, "failure");
         throw new Error(result.error || "Invalid login credentials");
       }
       const dbUser = result.user;
 
       try {
+        if (user) await clearBrowserPushForAccountSwitch();
         const { data: { session: previousSession }, error: sessionError } =
           await supabase.auth.getSession();
         if (sessionError) throw sessionError;
@@ -348,21 +359,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     // Regular Supabase authentication for non-demo users
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-      email,
-      password,
+    const response = await fetch("/api/auth/sign-in", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
     });
-    
-    if (authError) {
-      console.error("Supabase auth error:", authError);
-      logAuthenticationEvent("USER_LOGIN_FAILED", email, "failure");
-      throw new Error("Invalid login credentials");
+    const result = await response.json() as { access_token?: string; refresh_token?: string; error?: string };
+    if (!response.ok) {
+      throw new Error(result.error || "Unable to sign in right now.");
     }
-
-    if (!authData.user) {
-      logAuthenticationEvent("USER_LOGIN_FAILED", email, "failure");
-      throw new Error("Authentication failed");
+    if (!result.access_token || !result.refresh_token) {
+      throw new Error("Authentication service returned an invalid session.");
     }
+    if (user) await clearBrowserPushForAccountSwitch();
+    const { data: authData, error: authError } = await supabase.auth.setSession({
+      access_token: result.access_token,
+      refresh_token: result.refresh_token,
+    });
+    if (authError || !authData.user) throw authError || new Error("Authentication failed");
 
     const revokeDemo = await fetch("/api/auth/demo-session", { method: "DELETE" });
     if (!revokeDemo.ok) {
@@ -420,6 +434,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /** Revokes the application session and clears locally persisted identity state. */
   const signOut = async () => {
     console.log("🔴 SignOut called, user session_id:", user?.session_id);
+
+    if (user && "serviceWorker" in navigator) {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration();
+        const subscription = await registration?.pushManager.getSubscription();
+        if (subscription) {
+          const response = await authenticatedFetch("/api/notifications", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "unsubscribe", subscription }),
+          });
+          if (!response.ok) throw new Error(`Notification deactivation failed (${response.status}).`);
+          const result = await response.json() as { success?: boolean };
+          if (!result.success) throw new Error("Notification deactivation failed.");
+        }
+      } catch (error) {
+        console.error("Unable to deactivate this browser's push subscription:", error);
+        toast({
+          title: "Sign out incomplete",
+          description: "Unable to deactivate browser notifications. Retry sign out.",
+          variant: "destructive",
+        });
+        return false;
+      }
+    }
 
     try {
       const response = await fetch("/api/auth/demo-session", { method: "DELETE" });

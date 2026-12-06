@@ -154,6 +154,7 @@ describe('demo session API', () => {
     const response = await POST(request);
 
     expect(response.status).toBe(401);
+    expect(mockRpc).toHaveBeenCalledWith('record_failed_signin', { p_email: 'analyst@komra.security' });
     expect(insert).not.toHaveBeenCalled();
     expect(userUpdate).not.toHaveBeenCalled();
   });
@@ -169,7 +170,7 @@ describe('demo session API', () => {
 
     expect(response.status).toBe(401);
     expect(mockFrom).not.toHaveBeenCalled();
-    expect(mockRpc).not.toHaveBeenCalled();
+    expect(mockRpc).toHaveBeenCalledWith('record_failed_signin', { p_email: 'owner@example.com' });
     expect(insert).not.toHaveBeenCalled();
   });
 

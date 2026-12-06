@@ -35,6 +35,8 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   const [serviceWorkerRegistration, setServiceWorkerRegistration] = useState<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
+    const handlePushRemoved = () => setIsSubscribed(false);
+    window.addEventListener('komra:push-unsubscribed', handlePushRemoved);
     // Check if notifications are supported
     if ('Notification' in window && 'serviceWorker' in navigator) {
       setIsSupported(true);
@@ -43,6 +45,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
       // Register service worker
       registerServiceWorker();
     }
+    return () => window.removeEventListener('komra:push-unsubscribed', handlePushRemoved);
   }, []);
 
   const registerServiceWorker = async () => {
@@ -88,7 +91,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   };
 
   const subscribe = async (): Promise<boolean> => {
-    if (!serviceWorkerRegistration || permission !== 'granted') return false;
+    if (!serviceWorkerRegistration || Notification.permission !== 'granted') return false;
     
     try {
       // Get VAPID public key from environment
@@ -98,13 +101,11 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
         throw new Error('VAPID public key not configured');
       }
       
-      const subscription = await serviceWorkerRegistration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource
-      });
-      
-      // Send subscription to server
-      console.log('Push subscription:', subscription);
+      const subscription = await serviceWorkerRegistration.pushManager.getSubscription()
+        || await serviceWorkerRegistration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource
+        });
       
       // Save subscription to database
       const response = await authenticatedFetch('/api/notifications', {

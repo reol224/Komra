@@ -6,11 +6,13 @@
  * Supports Windows, Linux, and macOS
  */
 
-const { exec, execFile } = require('child_process');
+const { exec, execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
+const { createHash } = require('crypto');
 const logSourceCatalog = require('../src/lib/logSourceCatalog.json');
 
 const execAsync = promisify(exec);
@@ -177,7 +179,7 @@ class KomraAgent {
     const script = [
       "$since = (Get-Date).AddHours(-24)",
       `$filter = @{ LogName = '${channel}'; StartTime = $since; Level = 1,2,3 }`,
-      "try { Get-WinEvent -FilterHashtable $filter -MaxEvents 500 -ErrorAction Stop | Select-Object @{Name='TimeCreated';Expression={$_.TimeCreated.ToUniversalTime().ToString('o')}}, LevelDisplayName, Id, ProviderName, Message | ConvertTo-Json -Compress } catch { if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { '[]' } else { throw } }",
+      "try { Get-WinEvent -FilterHashtable $filter -MaxEvents 500 -ErrorAction Stop | Select-Object @{Name='TimeCreated';Expression={$_.TimeCreated.ToUniversalTime().ToString('o')}}, @{Name='RecordId';Expression={if ($null -ne $_.RecordId) { $_.RecordId.ToString() } else { $null }}}, LevelDisplayName, Id, ProviderName, Message | ConvertTo-Json -Compress } catch { if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { '[]' } else { throw } }",
     ].join('; ');
     const { stdout } = await execFileAsync('powershell.exe', [
       '-NoProfile',
@@ -194,7 +196,9 @@ class KomraAgent {
       message: String(row.Message || '').slice(0, 4000),
       metadata: {
         event_id: row.Id,
-        provider: row.ProviderName,
+        provider: String(row.ProviderName || '').slice(0, 256),
+        ...(row.RecordId != null ? { record_id: String(row.RecordId) } : {}),
+        record_time: row.TimeCreated,
       },
     })).filter((event) => event.message);
   }
@@ -212,13 +216,13 @@ class KomraAgent {
     return stdout.split(/\r?\n/).filter(Boolean).map((line) => {
       const row = JSON.parse(line);
       const timestamp = Number(row.__REALTIME_TIMESTAMP);
-      const occurredAt = Number.isFinite(timestamp)
-        ? new Date(timestamp / 1000)
+      const occurredAt = Number.isSafeInteger(timestamp)
+        ? new Date(Math.floor(timestamp / 1000))
         : null;
       return {
         source: 'linux-journal',
         occurred_at: occurredAt && !Number.isNaN(occurredAt.getTime())
-          ? occurredAt.toISOString()
+          ? occurredAt.toISOString().replace('Z', `${String(timestamp % 1000).padStart(3, '0')}Z`)
           : '',
         severity: this.normalizeLogSeverity(row.PRIORITY),
         message: String(row.MESSAGE || '').slice(0, 4000),
@@ -226,36 +230,91 @@ class KomraAgent {
           process: String(row.SYSLOG_IDENTIFIER || row._COMM || '').slice(0, 256),
           unit: String(row._SYSTEMD_UNIT || '').slice(0, 256),
           event_id: String(row.MESSAGE_ID || '').slice(0, 256),
+          ...(typeof row.__CURSOR === 'string' ? {
+            record_id: createHash('sha256').update(row.__CURSOR).digest('hex'),
+          } : {}),
         },
       };
     }).filter((event) => event.message && Number.isFinite(Date.parse(event.occurred_at)));
   }
 
   async getMacUnifiedLogs() {
-    const { stdout } = await execFileAsync('/usr/bin/log', [
+    const child = spawn('/usr/bin/log', [
       'show',
       '--last',
       '24h',
       '--style',
-      'json',
+      'ndjson',
+      '--no-pager',
       '--predicate',
       'messageType == error OR messageType == fault',
-      '--limit',
-      '500',
-    ], { timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
-    const rows = stdout.trim() ? JSON.parse(stdout) : [];
-    return (Array.isArray(rows) ? rows : [rows]).map((row) => ({
+    ], { timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const completion = new Promise((resolve) => {
+      child.once('error', (error) => resolve({ error }));
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(0, 8192); });
+    let rows;
+    try {
+      rows = await this.readMacLogRows(child.stdout);
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await completion;
+      throw error;
+    }
+    const result = await completion;
+    if (result.error) throw result.error;
+    if (result.code !== 0) {
+      throw new Error(`macOS log query failed (${result.signal || result.code}): ${stderr.trim()}`);
+    }
+    return rows.map((row) => ({
       source: 'macos-unified',
       occurred_at: new Date(row.timestamp).toISOString(),
       severity: this.normalizeLogSeverity(row.messageType),
       message: String(row.eventMessage || '').slice(0, 4000),
       metadata: {
-        process: row.process,
-        subsystem: row.subsystem,
-        category: row.category,
-        event_id: row.eventType,
+        process: String(row.process || '').slice(0, 256),
+        subsystem: String(row.subsystem || '').slice(0, 256),
+        category: String(row.category || '').slice(0, 256),
+        event_id: String(row.eventType || '').slice(0, 256),
+        record_time: String(row.timestamp || '').slice(0, 256),
       },
     })).filter((event) => event.message);
+  }
+
+  async readMacLogRows(stream) {
+    const maxBytes = 8 * 1024 * 1024;
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    let retainedBytes = 0;
+    const rows = [];
+    const appendLine = (line) => {
+      if (!line.trim()) return;
+      const size = Buffer.byteLength(line, 'utf8');
+      if (size > maxBytes) throw new Error('A macOS log event exceeds the collection buffer');
+      const row = JSON.parse(line);
+      rows.push({ row, size });
+      retainedBytes += size;
+      while (rows.length > 500 || retainedBytes > maxBytes) {
+        retainedBytes -= rows.shift().size;
+      }
+    };
+    for await (const chunk of stream) {
+      pending += decoder.write(chunk);
+      let end;
+      while ((end = pending.indexOf('\n')) !== -1) {
+        appendLine(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+      }
+      if (Buffer.byteLength(pending, 'utf8') > maxBytes) {
+        throw new Error('A macOS log event exceeds the collection buffer');
+      }
+    }
+    pending += decoder.end();
+    appendLine(pending);
+    return rows.map(({ row }) => row);
   }
 
   normalizeLogSeverity(value) {

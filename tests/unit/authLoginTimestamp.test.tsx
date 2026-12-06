@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  signInWithPassword: vi.fn(),
+  setSession: vi.fn(),
   from: vi.fn(),
   rpc: vi.fn(),
   createSession: vi.fn(),
@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/supabase', () => ({
   supabase: {
-    auth: { signInWithPassword: mocks.signInWithPassword },
+    auth: { setSession: mocks.setSession },
     from: mocks.from,
     rpc: mocks.rpc,
   },
@@ -42,11 +42,11 @@ describe('Supabase login timestamp', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    mocks.signInWithPassword.mockResolvedValue({ data: { user: { id: 'auth-user' } }, error: null });
+    mocks.setSession.mockResolvedValue({ data: { user: { id: 'auth-user' } }, error: null });
     mocks.createSession.mockResolvedValue(null);
     vi.mocked(fetch).mockResolvedValue({
       ok: true,
-      json: async () => ({ ip: '127.0.0.1' }),
+      json: async () => ({ access_token: 'access-token', refresh_token: 'refresh-token' }),
     } as Response);
     mocks.rpc.mockImplementation(async (name: string) => {
       if (name === 'resolve_authenticated_application_user') return { data: 'profile-1', error: null };

@@ -56,4 +56,13 @@ describe("agent OS log payload validation", () => {
     expect(parsed?.events[0].metadata.process).toBe("x".repeat(256));
     expect(parsed?.collection?.sources["linux-journal"].event_count).toBe(1);
   });
+
+  it("distinguishes source records and sub-millisecond timestamps while deduplicating retries", () => {
+    const time = new Date().toISOString().replace("Z", "123Z");
+    const event = { ...makePayload().events[0], occurred_at: time, metadata: { record_id: "record-1" } };
+    const first = parseAgentLogCollection(makePayload({ events: [event] }))!.events[0].fingerprint;
+    expect(parseAgentLogCollection(makePayload({ events: [event] }))!.events[0].fingerprint).toBe(first);
+    expect(parseAgentLogCollection(makePayload({ events: [{ ...event, metadata: { record_id: "record-2" } }] }))!.events[0].fingerprint).not.toBe(first);
+    expect(parseAgentLogCollection(makePayload({ events: [{ ...event, occurred_at: time.replace("123Z", "124Z") }] }))!.events[0].fingerprint).not.toBe(first);
+  });
 });

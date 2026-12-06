@@ -132,15 +132,18 @@ export function parseAgentLogCollection(
     sourceCounts.set(event.source, sourceCount);
     const timestamp = new Date(occurredAt).toISOString();
     const message = event.message.trim();
+    const preciseTime = metadata.record_time ?? (
+      typeof event.occurred_at === "string" && /\.\d{4,}/.test(event.occurred_at)
+        ? event.occurred_at
+        : undefined
+    );
+    const identity = metadata.record_id !== undefined
+      ? [event.source, metadata.record_id, preciseTime ?? timestamp]
+      : preciseTime !== undefined
+        ? [event.source, timestamp, preciseTime, metadata.event_id ?? "", message]
+        : [event.source, timestamp, metadata.event_id ?? "", message];
     const fingerprint = createHash("sha256")
-      .update(
-        JSON.stringify([
-          event.source,
-          timestamp,
-          metadata.event_id ?? "",
-          message,
-        ]),
-      )
+      .update(JSON.stringify(identity))
       .digest("hex");
     events.push({
       source: event.source,

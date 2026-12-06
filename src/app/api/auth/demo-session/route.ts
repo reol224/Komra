@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { DEMO_ACCOUNT_EMAILS } from '@/lib/demoAccounts';
+import { recordFailedSignIn } from '@/lib/failedSignInAudit';
 
 const SESSION_COOKIE = 'komra_demo_session';
 const sessionDurations: Record<string, number> = {
@@ -85,14 +86,26 @@ export async function POST(request: NextRequest) {
     || typeof credentials !== 'object'
     || !('email' in credentials)
     || typeof credentials.email !== 'string'
+    || credentials.email.trim().length < 1
+    || credentials.email.length > 320
     || !('password' in credentials)
     || typeof credentials.password !== 'string'
+    || credentials.password.length > 1024
   ) {
     return NextResponse.json({ error: 'Invalid sign-in request.' }, { status: 400 });
   }
   const { email, password } = credentials;
-  if (!DEMO_ACCOUNT_EMAILS.has(email)) {
+  const rejectCredentials = async () => {
+    try {
+      await recordFailedSignIn(supabase, email);
+    } catch (error) {
+      console.error('Unable to record failed demo sign-in:', error);
+      return NextResponse.json({ error: 'Unable to sign in right now.' }, { status: 503 });
+    }
     return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+  };
+  if (!DEMO_ACCOUNT_EMAILS.has(email)) {
+    return rejectCredentials();
   }
 
   const { data: user, error: userError } = await supabase
@@ -106,7 +119,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unable to sign in right now.' }, { status: 500 });
   }
   if (!user || !sessionDurations[user.role]) {
-    return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+    return rejectCredentials();
   }
 
   const { data: isValid, error: verificationError } = await supabase.rpc(
@@ -118,7 +131,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unable to sign in right now.' }, { status: 500 });
   }
   if (isValid !== true) {
-    return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+    return rejectCredentials();
   }
 
   const duration = sessionDurations[user.role];

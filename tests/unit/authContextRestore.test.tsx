@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   getSession: vi.fn(),
   signOut: vi.fn(),
+  setSession: vi.fn(),
+  notificationFetch: vi.fn(),
   rpc: vi.fn(),
   from: vi.fn(),
   toast: vi.fn(),
@@ -17,10 +19,11 @@ vi.mock('@/lib/demoAccounts', () => ({
   get DEMO_DATA_ACCESS_AVAILABLE() { return mocks.demoEnabled; },
 }));
 vi.mock('@/lib/supabase', () => ({
-  supabase: { auth: { getUser: mocks.getUser, getSession: mocks.getSession, signOut: mocks.signOut }, rpc: mocks.rpc, from: mocks.from },
+  supabase: { auth: { getUser: mocks.getUser, getSession: mocks.getSession, signOut: mocks.signOut, setSession: mocks.setSession }, rpc: mocks.rpc, from: mocks.from },
 }));
 vi.mock('@/lib/auditLogger', () => ({ auditLogger: { log: vi.fn() } }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
+vi.mock('@/lib/authenticatedFetch', () => ({ authenticatedFetch: mocks.notificationFetch }));
 
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 
@@ -41,6 +44,25 @@ function DemoLogin() {
     <>
       <button onClick={() => void signIn('admin@komra.security', 'password123')
         .catch((error: Error) => setMessage(error.message))}>Demo sign in</button>
+      <p>{message}</p>
+    </>
+  );
+}
+
+function SignOutProbe() {
+  const { user, loading, signOut } = useAuth();
+  return loading ? <p>Loading</p> : (
+    <><p>{user?.email || 'Signed out'}</p><button onClick={() => void signOut()}>Sign out</button></>
+  );
+}
+
+function SwitchAccountProbe() {
+  const { user, loading, signIn } = useAuth();
+  const [message, setMessage] = useState('');
+  return loading ? <p>Loading</p> : (
+    <>
+      <p>{user?.email || 'Signed out'}</p>
+      <button onClick={() => void signIn('other@example.test', 'password').catch((error: Error) => setMessage(error.message))}>Switch account</button>
       <p>{message}</p>
     </>
   );
@@ -138,5 +160,76 @@ describe('AuthProvider cached user restoration', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Demo sign in' }));
     expect(await screen.findByText(failure === 'getSession' ? 'Session check failed' : 'Local sign out failed')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/demo-session', { method: 'DELETE' });
+  });
+
+  it('deactivates the current browser subscription before signing out', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    const subscription = { endpoint: 'https://push.example.test/device' };
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue(subscription) } }),
+    } });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.notificationFetch.mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+    mocks.signOut.mockResolvedValue({ error: null });
+    render(<AuthProvider><SignOutProbe /></AuthProvider>);
+    await screen.findByText('analyst@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await screen.findByText('Signed out');
+    expect(mocks.notificationFetch).toHaveBeenCalledWith('/api/notifications', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ action: 'unsubscribe', subscription }),
+    }));
+    expect(mocks.notificationFetch.mock.invocationCallOrder[0]).toBeLessThan(mocks.signOut.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps the session when push deactivation fails', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue({ endpoint: 'endpoint' }) } }),
+    } });
+    mocks.notificationFetch.mockResolvedValue({ ok: false, status: 500 });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<AuthProvider><SignOutProbe /></AuthProvider>);
+    await screen.findByText('analyst@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await screen.findByText('analyst@example.com');
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Sign out incomplete' })));
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it('disconnects the shared browser endpoint only after the new account authenticates', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue({ unsubscribe }) } }),
+    } });
+    const fetchMock = vi.fn().mockImplementation(async (_url, init) => init.method === 'POST'
+      ? { ok: true, json: async () => ({ access_token: 'access', refresh_token: 'refresh' }) }
+      : { ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.setSession.mockResolvedValue({ data: { user: { id: 'new-auth' } }, error: null });
+    render(<AuthProvider><SwitchAccountProbe /></AuthProvider>);
+    await screen.findByText('analyst@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    await vi.waitFor(() => expect(mocks.setSession).toHaveBeenCalled());
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.invocationCallOrder[0]).toBeLessThan(unsubscribe.mock.invocationCallOrder[0]);
+    expect(unsubscribe.mock.invocationCallOrder[0]).toBeLessThan(mocks.setSession.mock.invocationCallOrder[0]);
+  });
+
+  it('leaves browser notifications intact when the new credentials fail', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    const unsubscribe = vi.fn();
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue({ unsubscribe }) } }),
+    } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: 'Invalid login credentials.' }) }));
+    render(<AuthProvider><SwitchAccountProbe /></AuthProvider>);
+    await screen.findByText('analyst@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    await screen.findByText('Invalid login credentials.');
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(mocks.setSession).not.toHaveBeenCalled();
   });
 });

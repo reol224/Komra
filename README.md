@@ -74,6 +74,10 @@ management and MFA setup require a secure server-side replacement. Demo
 accounts do not use MFA and use a separate organization with no access to
 customer data. Enable demo access only after applying and verifying the
 organization isolation migration in the target database.
+The current MFA screen is not a security boundary: server APIs and database
+policies do not enforce Supabase Auth's MFA assurance level, and the legacy
+profile flag does not prove that the current session completed MFA. Do not rely
+on it to protect an account until secure enrollment and enforcement are implemented.
 Checkout and automatic checkout provisioning are
 paused until customer isolation is implemented.
 Direct global permission editing is also unavailable until an authorized,
@@ -85,13 +89,47 @@ organization. Apply the migration and deploy the matching application together;
 back up and verify the database first. The designated Auth account cannot be
 deleted until an operator removes or changes the designation.
 
+When a verified owner's email matches a different existing legacy profile, the
+operator must verify the identity independently and explicitly approve the link
+before designating that owner. From a trusted database session, call
+`public.approve_legacy_owner_profile(auth_user_id, profile_id)` with the
+verified UUIDs. The profile must belong to the legacy organization and must
+not already be linked to another Auth account. The profile UUID is preserved;
+email alone never approves a link. Transferring or deleting the designation
+revokes the previous owner's legacy membership and administrator role.
+
+Before a new isolation cutover, historical references from legacy triage actions
+and remediation plans to demo profiles are cleared and preserved for operators.
+References cannot be added back during the cutover. The original references are
+then moved to the operator-only `reconciled_legacy_user_references` table. An
+additional post-isolation reconciliation handles existing installations; any
+other cross-organization references stop it for manual investigation. Keep the
+app offline until the entire migration sequence completes.
+
+The pre-cutover migration was added after the original isolation migration was
+released. Existing installations must back up and verify their database, then
+include out-of-order migrations when deploying this sequence
+(`supabase db push --include-all`). Do not blindly replay unrelated historical
+migrations on an existing database.
+
 The existing `KOMRA_AGENT_API_KEY` is bound to the legacy organization after
 the isolation migration. Organization administrators can create and revoke
 separate agent credentials through `/api/admin/agent-credentials`; a new key
 is returned only once. Existing push subscriptions are deactivated during the
-migration and must be subscribed again. User and session management remain
+migration and must be subscribed again. The push-ownership migration deactivates
+any remaining duplicate active endpoints. Deploy it together with the matching
+application, then use **Re-enable for this account** in notification settings
+after signing in. User and session management remain
 read-only until secure organization-scoped mutation workflows are implemented;
 the legacy session-management list does not track new sign-ins.
+
+Password sign-in uses the application server so rejected credentials can be
+audited. The server attributes a failure only when it can resolve a unique
+organization; the attempted email remains an unverified claim. Other failures
+are stored in the operator-only `operator_authentication_failures` table.
+Deploy the failed-sign-in migration with the corresponding application code.
+Supabase Auth's upstream rate limits apply to these server-originated requests;
+configure appropriate application and proxy rate limits before public use.
 
 ### 5. Run Development Server
 

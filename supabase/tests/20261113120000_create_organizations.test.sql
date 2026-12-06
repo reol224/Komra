@@ -6,13 +6,14 @@ SELECT extensions.plan(6);
 
 INSERT INTO public.organizations (id, name, is_demo)
 VALUES
-  ('aaaaaaaa-1111-4111-8111-111111111111', 'Test organization', false),
-  ('aaaaaaaa-2222-4222-8222-222222222222', 'Demo', true);
+  ('aaaaaaaa-1111-4111-8111-111111111111', 'Test organization', false);
 
-INSERT INTO public.users (id, email, full_name, role)
+INSERT INTO public.users (id, email, full_name, role, organization_id)
 VALUES
-  ('bbbbbbbb-1111-4111-8111-111111111111', 'membership-test@komra.test', 'Test', 'viewer'),
-  ('bbbbbbbb-2222-4222-8222-222222222222', 'second-membership-test@komra.test', 'Test Two', 'viewer');
+  ('bbbbbbbb-1111-4111-8111-111111111111', 'membership-test@komra.test', 'Test', 'viewer',
+    'aaaaaaaa-1111-4111-8111-111111111111'),
+  ('bbbbbbbb-2222-4222-8222-222222222222', 'second-membership-test@komra.test', 'Test Two', 'viewer',
+    (SELECT id FROM public.organizations WHERE is_demo));
 
 INSERT INTO auth.users (id, email, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
 VALUES ('cccccccc-1111-4111-8111-111111111111', 'membership-test@komra.test', now(), now(), '{}'::jsonb, '{}'::jsonb);
@@ -22,13 +23,13 @@ VALUES ('bbbbbbbb-1111-4111-8111-111111111111', 'aaaaaaaa-1111-4111-8111-1111111
 
 SELECT extensions.throws_ok(
   $$INSERT INTO public.organization_memberships (user_id, organization_id)
-    VALUES ('bbbbbbbb-1111-4111-8111-111111111111', 'aaaaaaaa-2222-4222-8222-222222222222')$$,
+    VALUES ('bbbbbbbb-1111-4111-8111-111111111111', 'aaaaaaaa-1111-4111-8111-111111111111')$$,
   '23505', NULL,
   'An application user can belong to only one organization'
 );
 SELECT extensions.throws_ok(
   $$INSERT INTO public.organization_memberships (user_id, organization_id, auth_user_id)
-    VALUES ('bbbbbbbb-2222-4222-8222-222222222222', 'aaaaaaaa-2222-4222-8222-222222222222', 'cccccccc-1111-4111-8111-111111111111')$$,
+    VALUES ('bbbbbbbb-2222-4222-8222-222222222222', (SELECT id FROM public.organizations WHERE is_demo), 'cccccccc-1111-4111-8111-111111111111')$$,
   '23505', NULL,
   'An authentication identity can belong to only one organization'
 );
