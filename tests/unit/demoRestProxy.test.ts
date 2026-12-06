@@ -67,4 +67,30 @@ describe("demo database proxy", () => {
     expect(invalidResource.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("stops consuming an oversized streamed body without forwarding it", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const cancelled = vi.fn();
+    let reads = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(5_000_001));
+      },
+      cancel: cancelled,
+    }, { highWaterMark: 0 });
+    const request = new NextRequest("http://localhost/api/supabase-rest/endpoints", {
+      method: "POST",
+      headers: { cookie: `komra_demo_session=${token}` },
+      body: stream,
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1] & { duplex: "half" });
+
+    const response = await POST(request);
+    expect(response.status).toBe(413);
+    expect(reads).toBe(2);
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

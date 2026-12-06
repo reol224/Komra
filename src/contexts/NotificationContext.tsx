@@ -147,32 +147,23 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
     try {
       const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
       if (subscription) {
-        // Unsubscribe from database first
-        const response = await authenticatedFetch('/api/notifications', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'unsubscribe',
-            subscription: subscription
-          })
-        });
-        
-        const result = await response.json();
-        
-        if (!result.success) {
-          console.warn('Failed to remove subscription from database:', result.error);
+        let serverRemoved = false;
+        try {
+          const response = await authenticatedFetch('/api/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'unsubscribe', subscription })
+          });
+          const result = await response.json();
+          serverRemoved = response.ok && result.success;
+          if (!serverRemoved) console.warn('Failed to remove subscription from database:', result.error);
+        } catch (error) {
+          console.error('Error removing subscription from database:', error);
         }
-        
-        // Then unsubscribe from browser
-        await subscription.unsubscribe();
-        setIsSubscribed(false);
-        
-        toast({
-          title: "Notifications Disabled",
-          description: "You'll no longer receive push notifications.",
-        });
-        
-        return true;
+
+        const browserRemoved = await subscription.unsubscribe();
+        if (browserRemoved) setIsSubscribed(false);
+        return serverRemoved && browserRemoved;
       }
       return false;
     } catch (error) {

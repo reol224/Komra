@@ -28,6 +28,7 @@ interface EndpointLogSummary {
   id: string;
   hostname: string;
   os_type: string;
+  platform?: string | null;
   enabled_sources: string[];
   log_collection: {
     collected_at?: string;
@@ -43,10 +44,13 @@ export default function EndpointOsLogs() {
   const [endpointPage, setEndpointPage] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
+      setIsLoading(true);
+      setLoadError(null);
       try {
         const headers = new Headers();
         if (user?.authMethod !== "demo") {
@@ -92,7 +96,7 @@ export default function EndpointOsLogs() {
     return () => {
       active = false;
     };
-  }, [user?.authMethod, user?.id]);
+  }, [user?.authMethod, user?.id, refreshVersion]);
 
   const reportingEndpoints = endpoints.filter(
     (endpoint) => endpoint.log_collection != null,
@@ -112,6 +116,11 @@ export default function EndpointOsLogs() {
     <Card>
       <CardHeader>
         <CardTitle>Endpoint OS Logs &amp; Recommendations</CardTitle>
+        <div>
+          <Button variant="outline" size="sm" disabled={isLoading} onClick={() => setRefreshVersion((value) => value + 1)}>
+            Refresh host logs
+          </Button>
+        </div>
         <p className="text-sm text-muted-foreground">
           The Komra agent collects recent warning and error events. Events are
           deduplicated and expire after 90 days. Only endpoints that have
@@ -145,6 +154,7 @@ export default function EndpointOsLogs() {
                 .map((endpoint) => {
                   const recommendations = getLogSourceRecommendations(
                     endpoint.os_type,
+                    endpoint.platform,
                   );
                   const statuses = endpoint.log_collection?.sources || {};
                   return (

@@ -94,6 +94,7 @@ export async function GET(request: NextRequest) {
           id: endpoint.id,
           hostname: endpoint.hostname,
           os_type: endpoint.os_type,
+          platform: metadata.platform ?? null,
           log_collection: metadata.log_collection ?? null,
           enabled_sources: (settings ?? [])
             .filter((setting) => setting.endpoint_id === endpoint.id)
@@ -165,6 +166,9 @@ export async function POST(request: NextRequest) {
       );
     const supported = getLogSourceRecommendations(
       endpoint.os_type,
+      endpoint.metadata && typeof endpoint.metadata === "object"
+        ? (endpoint.metadata as Record<string, unknown>).platform
+        : null,
     )?.sources.some((item) => item.id === source && item.collectedByAgent);
     if (!supported) {
       return NextResponse.json(

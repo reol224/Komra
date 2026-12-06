@@ -26,6 +26,7 @@ describe('MFAEnforcementGuard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.user.authMethod = 'supabase';
+    mocks.user.role = 'admin';
   });
 
   it('does not request MFA for an isolated demo session', () => {
@@ -55,5 +56,24 @@ describe('MFAEnforcementGuard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Dashboard')).toBeInTheDocument();
     vi.restoreAllMocks();
+  });
+
+  it('blocks required roles and offers sign-out when enrollment is unavailable', async () => {
+    mocks.single.mockResolvedValue({ data: { mfa_enabled: false }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('enrollment is temporarily unavailable');
+    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to sign in' }));
+    expect(mocks.signOut).toHaveBeenCalled();
+  });
+
+  it('lets a viewer return to the dashboard from the unavailable enrollment notice', async () => {
+    mocks.user.role = 'viewer';
+    mocks.single.mockResolvedValue({ data: { mfa_enabled: false }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('enrollment is temporarily unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Return to dashboard' }));
+    expect(screen.getByText('Dashboard')).toBeInTheDocument();
   });
 });

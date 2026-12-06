@@ -17,4 +17,9 @@ describe("OS log source recommendations", () => {
   it("does not guess recommendations for an unknown operating system", () => {
     expect(getLogSourceRecommendations("Plan 9")).toBeNull();
   });
+
+  it("uses the agent platform for distributions with unfamiliar display names", () => {
+    expect(getLogSourceRecommendations("Pop!_OS", "linux")?.family).toBe("linux");
+    expect(getLogSourceRecommendations("Windows", "linux")?.family).toBe("linux");
+  });
 });

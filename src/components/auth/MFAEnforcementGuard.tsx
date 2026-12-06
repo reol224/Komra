@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { MFASetup } from "./MFASetup";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,7 +25,7 @@ interface MFAEnforcementGuardProps {
 const MFA_REQUIRED_ROLES = ["admin", "analyst"];
 
 export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
-  const { user, refreshUser, signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const [mfaRequired, setMfaRequired] = useState(false);
   const [showViewerDialog, setShowViewerDialog] = useState(false);
   const [setupMFA, setSetupMFA] = useState(false);
@@ -86,21 +85,6 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
     }
   };
 
-  const handleMFAComplete = async () => {
-    if (!user) return;
-
-    try {
-      // Refresh user data to get updated MFA status
-      await refreshUser();
-
-      // Refresh MFA status
-      await checkMFAStatus();
-      setSetupMFA(false);
-    } catch (error) {
-      console.error("Error completing MFA setup:", error);
-    }
-  };
-
   const handleSetupNow = () => {
     setShowViewerDialog(false);
     setSetupMFA(true);
@@ -147,9 +131,19 @@ export function MFAEnforcementGuard({ children }: MFAEnforcementGuardProps) {
     );
   }
 
-  // Show MFA setup if required but not enabled (Admin/Analyst only) or viewer chose to set up
   if (mfaRequired || setupMFA) {
-    return <MFASetup onComplete={handleMFAComplete} />;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center space-y-4" role="alert">
+          <p>Multi-factor authentication enrollment is temporarily unavailable.</p>
+          {mfaRequired ? (
+            <Button variant="outline" onClick={() => void signOut()}>Return to sign in</Button>
+          ) : (
+            <Button variant="outline" onClick={() => setSetupMFA(false)}>Return to dashboard</Button>
+          )}
+        </div>
+      </div>
+    );
   }
 
   // Show dialog for viewers with MFA disabled

@@ -41,6 +41,7 @@ interface AgentData {
     hostname: string;
     ip_address: string;
     os_type: string;
+    platform?: string;
     os_version: string;
     architecture: string;
     cpu_info: string;
@@ -104,6 +105,8 @@ export async function POST(request: NextRequest) {
       typeof agentData.endpoint !== 'object' ||
       typeof agentData.endpoint.hostname !== 'string' ||
       typeof agentData.endpoint.os_type !== 'string' ||
+      (agentData.endpoint.platform !== undefined &&
+        !['win32', 'linux', 'darwin'].includes(agentData.endpoint.platform)) ||
       !Array.isArray(agentData.endpoint.running_services) ||
       !Array.isArray(agentData.packages)
     ) {
@@ -156,6 +159,7 @@ export async function POST(request: NextRequest) {
       metadata: {
         ...existingMetadata,
         collection_source: 'agent',
+        platform: agentData.endpoint.platform ?? existingMetadata.platform ?? null,
         architecture: agentData.endpoint.architecture,
         cpu_info: agentData.endpoint.cpu_info,
         memory_total: agentData.endpoint.memory_total,

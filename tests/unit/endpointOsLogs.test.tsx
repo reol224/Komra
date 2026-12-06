@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import EndpointOsLogs from "@/components/dashboard/admin/EndpointOsLogs";
 
@@ -129,5 +129,17 @@ describe("endpoint OS logs", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Organization administrator access is required to view host logs.",
     );
+  });
+
+  it("retries a failed request from the host logs tab", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ endpoints: [], events: [] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<EndpointOsLogs />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh host logs" }));
+    expect(await screen.findByText(/No endpoints have reported OS log collection yet/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

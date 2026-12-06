@@ -308,12 +308,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const dbUser = result.user;
 
-      const { data: { session: previousSession }, error: sessionError } =
-        await supabase.auth.getSession();
-      if (sessionError) throw sessionError;
-      if (previousSession) {
-        const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
-        if (signOutError) throw signOutError;
+      try {
+        const { data: { session: previousSession }, error: sessionError } =
+          await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (previousSession) {
+          const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+          if (signOutError) throw signOutError;
+        }
+      } catch (error) {
+        try {
+          const cleanup = await fetch("/api/auth/demo-session", { method: "DELETE" });
+          if (!cleanup.ok) console.error("Unable to revoke failed demo session:", cleanup.status);
+        } catch (cleanupError) {
+          console.error("Unable to revoke failed demo session:", cleanupError);
+        }
+        throw error;
       }
 
       const userData = {

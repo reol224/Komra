@@ -4,6 +4,8 @@ import { useState } from 'react';
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
+  getSession: vi.fn(),
+  signOut: vi.fn(),
   rpc: vi.fn(),
   from: vi.fn(),
   toast: vi.fn(),
@@ -15,7 +17,7 @@ vi.mock('@/lib/demoAccounts', () => ({
   get DEMO_DATA_ACCESS_AVAILABLE() { return mocks.demoEnabled; },
 }));
 vi.mock('@/lib/supabase', () => ({
-  supabase: { auth: { getUser: mocks.getUser }, rpc: mocks.rpc, from: mocks.from },
+  supabase: { auth: { getUser: mocks.getUser, getSession: mocks.getSession, signOut: mocks.signOut }, rpc: mocks.rpc, from: mocks.from },
 }));
 vi.mock('@/lib/auditLogger', () => ({ auditLogger: { log: vi.fn() } }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
@@ -118,5 +120,23 @@ describe('AuthProvider cached user restoration', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Demo sign in' }));
     expect(await screen.findByText('Demo access is temporarily unavailable until organization isolation is verified.')).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['getSession', 'signOut'])('revokes a new demo session when %s fails', async (failure) => {
+    const fetchMock = vi.fn().mockImplementation(async (_url, init) =>
+      init.method === 'POST'
+        ? { ok: true, json: async () => ({ user: { id: 'demo', email: 'admin@komra.security', role: 'admin' } }) }
+        : { ok: true },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.getSession.mockResolvedValue({
+      data: { session: failure === 'signOut' ? { access_token: 'token' } : null },
+      error: failure === 'getSession' ? new Error('Session check failed') : null,
+    });
+    mocks.signOut.mockResolvedValue({ error: new Error('Local sign out failed') });
+    render(<AuthProvider><DemoLogin /></AuthProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Demo sign in' }));
+    expect(await screen.findByText(failure === 'getSession' ? 'Session check failed' : 'Local sign out failed')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/demo-session', { method: 'DELETE' });
   });
 });

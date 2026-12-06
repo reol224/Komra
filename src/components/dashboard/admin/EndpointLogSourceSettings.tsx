@@ -11,6 +11,7 @@ interface Endpoint {
   id: string;
   hostname: string;
   os_type: string;
+  platform?: string | null;
   log_collection: { policy_version?: number } | null;
   enabled_sources: string[];
 }
@@ -195,7 +196,7 @@ export default function EndpointLogSourceSettings({
       <div className="max-h-64 space-y-3 overflow-y-auto">
         {endpoints?.map((endpoint) => {
           const sources =
-            getLogSourceRecommendations(endpoint.os_type)?.sources.filter(
+            getLogSourceRecommendations(endpoint.os_type, endpoint.platform)?.sources.filter(
               (source) => source.collectedByAgent,
             ) ?? [];
           return (

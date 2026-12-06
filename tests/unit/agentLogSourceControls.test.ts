@@ -5,6 +5,12 @@ const KomraAgent = require("../../scripts/komra-agent.js");
 describe("agent host log controls", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("treats journal emergency priority as critical", () => {
+    const agent = new KomraAgent({ apiKey: "test" });
+    expect(agent.normalizeLogSeverity("0")).toBe("critical");
+    expect(agent.normalizeLogSeverity("3")).toBe("high");
+  });
+
   it("collects only enabled sources for its OS", async () => {
     const agent = new KomraAgent({ apiKey: "test" });
     agent.platform = "win32";

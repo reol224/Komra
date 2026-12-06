@@ -552,6 +552,21 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.pass("Duplicate email handling");
     });
 
+    it.each([null, { code: "23505", message: "Duplicate" }])(
+      "confirms registration when the count fails (insert error: %s)",
+      async (insertError) => {
+        const user = userEvent.setup();
+        mockInsert.mockResolvedValue({ error: insertError });
+        mockWaitlistCount.mockResolvedValue({ data: null, error: { message: "unavailable" } });
+        render(<PreLaunchPage />);
+        await fillRequiredFields(user);
+        await user.click(screen.getByRole("button", { name: /join the waitlist/i }));
+        expect(await screen.findByText("You're on the list!")).toBeInTheDocument();
+        await waitFor(() => expect(mockWaitlistCount).toHaveBeenCalled());
+        expect(screen.getByText("Waitlist position unavailable")).toBeInTheDocument();
+      },
+    );
+
     it("should show error message on submission failure", async () => {
       testLogger.test("Error message on submission failure");
       const user = userEvent.setup();

@@ -6,9 +6,9 @@ The standalone Node.js agent collects endpoint inventory and recent operating-sy
 
 Apply the endpoint log and endpoint log source control migrations before deploying the updated server and agent. If the remote database's migration history has not been reconciled, do not push all historical migrations; apply the required SQL deliberately after reviewing it.
 
-1. Configure `KOMRA_AGENT_API_KEY` on the Komra server.
+1. For the legacy owner organization only, configure `KOMRA_AGENT_API_KEY` on the Komra server. For other organizations, sign in as an organization administrator and create a credential through `/api/admin/agent-credentials`. Save the returned key securely; it is shown only once.
 2. Deploy `scripts/komra-agent.js` and `src/lib/logSourceCatalog.json` (keeping their relative paths) to each endpoint with Node.js installed. Update existing agents; older agents do not obey collection settings.
-3. Configure the agent with the same secret and the server's ingestion URL:
+3. Configure the agent with its organization's credential and the server's ingestion URL:
 
 ```bash
 export KOMRA_API_KEY="your-agent-api-key"
@@ -20,7 +20,7 @@ The API endpoint defaults to `http://localhost:3000/api/agent/ingest`. For local
 
 Run the updated agent once to register and report its OS log status. In Dashboard Settings, enable the desired supported sources for each reporting endpoint; all sources default to disabled. Schedule the agent to run at least daily. The agent fetches its endpoint's settings before collecting OS logs and stops the run if it cannot retrieve them. Changes take effect on the next run; a run already in progress may have read events before a source was disabled. The server stores events only for sources enabled at ingestion time, including events submitted by older agents.
 
-Each run collects up to 500 events per enabled source from the preceding 24 hours; delayed or missed runs can therefore leave gaps. An old agent may still read and transmit disabled-source events even though the server will not store them, so update all deployed agents.
+Collection output does not confirm ingestion; wait for the agent's success message. Each run collects up to 500 events per enabled source from the preceding 24 hours; delayed or missed runs can therefore leave gaps. An old agent may still read and transmit disabled-source events even though the server will not store them, so update all deployed agents.
 
 ## OS event sources
 
@@ -44,7 +44,7 @@ The inventory is used by Komra's endpoint and vulnerability views. Agent activit
 
 ## Troubleshooting
 
-- **Unauthorized response:** Confirm the agent's `KOMRA_API_KEY` matches the server's `KOMRA_AGENT_API_KEY`.
+- **Unauthorized response:** Confirm `KOMRA_API_KEY` is an active credential for the intended organization. The server's `KOMRA_AGENT_API_KEY` is valid only for the legacy owner organization.
 - **No events reported:** Check the endpoint's OS-specific collection status in the audit trail and verify that `journalctl`, PowerShell event log access, or `/usr/bin/log` is available.
 - **Linux permission status:** Run the agent as an account permitted to read the system journal. Do not grant broader privileges than needed.
 - **Network errors:** Verify the configured `KOMRA_API_ENDPOINT`, TLS certificate, firewall, and server availability.

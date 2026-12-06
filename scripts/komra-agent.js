@@ -177,7 +177,7 @@ class KomraAgent {
     const script = [
       "$since = (Get-Date).AddHours(-24)",
       `$filter = @{ LogName = '${channel}'; StartTime = $since; Level = 1,2,3 }`,
-      "try { Get-WinEvent -FilterHashtable $filter -MaxEvents 500 -ErrorAction Stop | Select-Object TimeCreated, LevelDisplayName, Id, ProviderName, Message | ConvertTo-Json -Compress } catch { if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { '[]' } else { throw } }",
+      "try { Get-WinEvent -FilterHashtable $filter -MaxEvents 500 -ErrorAction Stop | Select-Object @{Name='TimeCreated';Expression={$_.TimeCreated.ToUniversalTime().ToString('o')}}, LevelDisplayName, Id, ProviderName, Message | ConvertTo-Json -Compress } catch { if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { '[]' } else { throw } }",
     ].join('; ');
     const { stdout } = await execFileAsync('powershell.exe', [
       '-NoProfile',
@@ -223,9 +223,9 @@ class KomraAgent {
         severity: this.normalizeLogSeverity(row.PRIORITY),
         message: String(row.MESSAGE || '').slice(0, 4000),
         metadata: {
-          process: row.SYSLOG_IDENTIFIER || row._COMM,
-          unit: row._SYSTEMD_UNIT,
-          event_id: row.MESSAGE_ID,
+          process: String(row.SYSLOG_IDENTIFIER || row._COMM || '').slice(0, 256),
+          unit: String(row._SYSTEMD_UNIT || '').slice(0, 256),
+          event_id: String(row.MESSAGE_ID || '').slice(0, 256),
         },
       };
     }).filter((event) => event.message && Number.isFinite(Date.parse(event.occurred_at)));
@@ -260,7 +260,7 @@ class KomraAgent {
 
   normalizeLogSeverity(value) {
     const severity = String(value).toLowerCase();
-    if (['critical', 'alert', 'emergency', 'fault', '1', '2'].includes(severity)) return 'critical';
+    if (['critical', 'alert', 'emergency', 'fault', '0', '1', '2'].includes(severity)) return 'critical';
     if (['error', 'err', '3'].includes(severity)) return 'high';
     if (['warning', 'warn', '4'].includes(severity)) return 'medium';
     return 'low';
@@ -274,6 +274,7 @@ class KomraAgent {
       hostname: os.hostname(),
       ip_address: primaryInterface?.address || 'unknown',
       os_type: await this.getOSType(),
+      platform: this.platform,
       os_version: os.release(),
       architecture: os.arch(),
       cpu_info: os.cpus()[0]?.model || 'unknown',

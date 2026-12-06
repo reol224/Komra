@@ -120,7 +120,7 @@ export function parseAgentLogCollection(
       (event.metadata || {}) as Record<string, unknown>,
     )) {
       if (!/^[a-z][a-z0-9_]{0,39}$/i.test(key)) return null;
-      if (typeof item === "string" && item.length <= 256) metadata[key] = item;
+      if (typeof item === "string") metadata[key] = item.slice(0, 256);
       else if (typeof item === "number" && Number.isFinite(item))
         metadata[key] = item;
       else if (typeof item === "boolean") metadata[key] = item;

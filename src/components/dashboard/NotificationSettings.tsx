@@ -111,11 +111,18 @@ export default function NotificationSettings() {
   const handleDisableNotifications = async () => {
     setIsLoading(true);
     try {
-      await unsubscribe();
-      toast({
-        title: "Notifications Disabled",
-        description: "Push notifications have been disabled successfully.",
-      });
+      if (await unsubscribe()) {
+        toast({
+          title: "Notifications Disabled",
+          description: "Push notifications have been disabled successfully.",
+        });
+      } else {
+        toast({
+          title: "Unable to fully disable notifications",
+          description: "Please sign in and retry, or check your browser notification settings.",
+          variant: "destructive",
+        });
+      }
     } catch (error) {
       console.error('Error disabling notifications:', error);
       toast({

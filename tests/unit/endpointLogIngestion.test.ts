@@ -48,4 +48,12 @@ describe("agent OS log payload validation", () => {
       events: [],
     });
   });
+
+  it("bounds oversized optional metadata without losing events or changing counts", () => {
+    const event = { ...makePayload().events[0], metadata: { process: "x".repeat(257) } };
+    const parsed = parseAgentLogCollection(makePayload({ events: [event] }));
+    expect(parsed?.events).toHaveLength(1);
+    expect(parsed?.events[0].metadata.process).toBe("x".repeat(256));
+    expect(parsed?.collection?.sources["linux-journal"].event_count).toBe(1);
+  });
 });

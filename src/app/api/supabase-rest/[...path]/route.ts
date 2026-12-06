@@ -31,12 +31,32 @@ async function forward(request: NextRequest): Promise<Response> {
   if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
     return NextResponse.json({ error: "Request is too large." }, { status: 413 });
   }
-  const body =
-    request.method === "GET" || request.method === "HEAD"
-      ? undefined
-      : await request.arrayBuffer();
-  if (body && body.byteLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "Request is too large." }, { status: 413 });
+  let body: ArrayBuffer | undefined;
+  if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_BODY_BYTES) {
+          await reader.cancel();
+          return NextResponse.json({ error: "Request is too large." }, { status: 413 });
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    body = new ArrayBuffer(size);
+    const bytes = new Uint8Array(body);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
   }
 
   const headers = new Headers();
