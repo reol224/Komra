@@ -27,7 +27,8 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signOut: () => Promise<boolean>;
+  signOut: (options?: { mfaPending?: boolean }) => Promise<boolean>;
+  completeSignIn: () => Promise<void>;
   hasPermission: (requiredRole: UserRole) => boolean;
   canAccess: (resource: string, action: string) => boolean;
   refreshUser: () => Promise<void>;
@@ -95,6 +96,35 @@ function persistUser(key: "demo_user" | "user", user: User) {
   localStorage.setItem(key, JSON.stringify(persistedUser));
 }
 
+async function getLoginProfile(): Promise<{
+  id: string;
+  email: string;
+  role: UserRole;
+  full_name?: string;
+  mfa_enabled: boolean;
+  last_activity?: string;
+} | null> {
+  const { data, error } = await supabase.rpc("current_login_profile");
+  if (error) throw error;
+  const profile: unknown = data;
+  if (profile === null) return null;
+  if (
+    typeof profile !== "object" || Array.isArray(profile) ||
+    !("id" in profile) || typeof profile.id !== "string" ||
+    !("email" in profile) || typeof profile.email !== "string" ||
+    !("role" in profile) ||
+    (profile.role !== "admin" && profile.role !== "analyst" && profile.role !== "viewer")
+  ) throw new Error("Invalid user profile.");
+  return {
+    id: profile.id,
+    email: profile.email,
+    role: profile.role,
+    full_name: "full_name" in profile && typeof profile.full_name === "string" ? profile.full_name : undefined,
+    mfa_enabled: "mfa_enabled" in profile && profile.mfa_enabled === true,
+    last_activity: "last_activity" in profile && typeof profile.last_activity === "string" ? profile.last_activity : undefined,
+  };
+}
+
 async function clearBrowserPushForAccountSwitch() {
   if (!("serviceWorker" in navigator)) return;
   const registration = await navigator.serviceWorker.getRegistration();
@@ -110,6 +140,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const signOutRef = useRef<() => Promise<boolean>>(async () => false);
+  const pendingLoginRef = useRef<User | null>(null);
 
   /** Refreshes profile data while preserving the authentication source and session. */
   const refreshUserFromDB = useCallback(async (userId: string, sessionUser: User) => {
@@ -236,21 +267,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (isMounted) setLoading(false);
             return;
           }
-          const { data: profileId, error: profileIdError } =
-            await supabase.rpc("resolve_authenticated_application_user");
-          if (profileIdError) throw profileIdError;
-          if (!profileId) {
+          const data = await getLoginProfile();
+          if (!data) {
             localStorage.removeItem("user");
             if (isMounted) setLoading(false);
             return;
           }
-          const { data, error } = await supabase
-            .from("users")
-            .select("id, email, full_name, role, mfa_enabled, last_activity")
-            .eq("id", profileId)
-            .single();
-          if (error) throw error;
-          if (!data || !roleHierarchy[data.role as UserRole]) throw new Error("Invalid user profile.");
           profile = data;
         }
         const restoredUser: User = {
@@ -260,6 +282,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           session_id: cachedUser.id === profile.id ? cachedUser.session_id || "" : "",
           authMethod,
         };
+        const pendingUserId = sessionStorage.getItem("pending_login_user");
+        if (restoredUser.authMethod === "supabase" && pendingUserId === restoredUser.id) {
+          pendingLoginRef.current = restoredUser;
+        } else if (pendingUserId) {
+          sessionStorage.removeItem("pending_login_user");
+        }
         if (isMounted) setUser(restoredUser);
 
         const storageKey = restoredUser.authMethod === "demo" ? "demo_user" : "user";
@@ -349,6 +377,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
 
       setUser(userData);
+      pendingLoginRef.current = null;
+      sessionStorage.removeItem("pending_login_user");
       localStorage.removeItem("user");
       persistUser("demo_user", userData);
       logAuthenticationEvent("USER_LOGIN", dbUser.email, "success", {
@@ -385,27 +415,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     localStorage.removeItem("demo_user");
 
-    let { data: profileId, error: profileIdError } =
-      await supabase.rpc("resolve_authenticated_application_user");
-    if (profileIdError) throw profileIdError;
-    if (!profileId) {
+    let dbUser = await getLoginProfile();
+    if (!dbUser) {
       const bootstrap = await supabase.rpc("bootstrap_designated_legacy_owner");
       if (bootstrap.error) {
         console.error("Unable to provision the designated owner profile:", bootstrap.error);
         await supabase.auth.signOut({ scope: "local" });
         throw new Error("This account is not associated with an organization.");
       }
-      profileId = bootstrap.data;
+      dbUser = await getLoginProfile();
     }
-
-    const { data: dbUser, error: dbError } = await supabase
-      .from("users")
-      .select("id, email, full_name, role, mfa_enabled, last_activity")
-      .eq("id", profileId)
-      .single();
-
-    if (dbError || !dbUser) {
-      console.error("Error fetching user data:", dbError);
+    if (!dbUser) {
       throw new Error("Failed to load user data");
     }
 
@@ -420,34 +440,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authMethod: "supabase" as const,
     };
 
-    await recordSuccessfulLogin();
+    pendingLoginRef.current = userData;
+    sessionStorage.setItem("pending_login_user", userData.id);
     setUser(userData);
     localStorage.removeItem("demo_user");
     persistUser("user", userData);
 
-    logAuthenticationEvent("USER_LOGIN", dbUser.email, "success", {
-      id: dbUser.id,
-      email: dbUser.email,
-    });
   };
 
   /** Revokes the application session and clears locally persisted identity state. */
-  const signOut = async () => {
+  const signOut = async (options?: { mfaPending?: boolean }) => {
     console.log("🔴 SignOut called, user session_id:", user?.session_id);
 
     if (user && "serviceWorker" in navigator) {
       try {
-        const registration = await navigator.serviceWorker.getRegistration();
-        const subscription = await registration?.pushManager.getSubscription();
-        if (subscription) {
-          const response = await authenticatedFetch("/api/notifications", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "unsubscribe", subscription }),
-          });
-          if (!response.ok) throw new Error(`Notification deactivation failed (${response.status}).`);
-          const result = await response.json() as { success?: boolean };
-          if (!result.success) throw new Error("Notification deactivation failed.");
+        if (options?.mfaPending && user.authMethod === "supabase") {
+          await clearBrowserPushForAccountSwitch();
+        } else {
+          const registration = await navigator.serviceWorker.getRegistration();
+          const subscription = await registration?.pushManager.getSubscription();
+          if (subscription) {
+            const response = await authenticatedFetch("/api/notifications", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "unsubscribe", subscription }),
+            });
+            if (!response.ok) throw new Error(`Notification deactivation failed (${response.status}).`);
+            const result = await response.json() as { success?: boolean };
+            if (!result.success) throw new Error("Notification deactivation failed.");
+          }
         }
       } catch (error) {
         console.error("Unable to deactivate this browser's push subscription:", error);
@@ -498,6 +519,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem("demo_user");
     localStorage.removeItem("user");
     setUser(null);
+    pendingLoginRef.current = null;
+    sessionStorage.removeItem("pending_login_user");
 
     // Also sign out from Supabase if there's a session
     const { error } = await supabase.auth.signOut();
@@ -525,6 +548,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         variant: "destructive",
       });
     }
+  };
+
+  const completeSignIn = async () => {
+    const pending = pendingLoginRef.current;
+    if (!pending) return;
+    pendingLoginRef.current = null;
+    sessionStorage.removeItem("pending_login_user");
+    await recordSuccessfulLogin();
+    logAuthenticationEvent("USER_LOGIN", pending.email, "success", pending);
   };
 
   const getSessionTimeoutByRole = (role: UserRole): number => {
@@ -557,6 +589,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     signIn,
     signOut,
+    completeSignIn,
     hasPermission,
     canAccess,
     refreshUser,

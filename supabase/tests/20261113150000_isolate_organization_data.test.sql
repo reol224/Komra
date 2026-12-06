@@ -7,6 +7,11 @@ INSERT INTO auth.users (id, email, email_confirmed_at, created_at, updated_at, r
 VALUES
   ('aaaaaaaa-1111-4111-8111-111111111111', 'tenant-owner-isolation@komra.test', now(), now(), now(), '{}'::jsonb, '{}'::jsonb),
   ('aaaaaaaa-2222-4222-8222-222222222222', 'other-tenant-isolation@komra.test', now(), now(), now(), '{}'::jsonb, '{}'::jsonb);
+INSERT INTO auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at)
+VALUES
+  ('aaaaaaaa-1111-4111-8111-111111111112', 'aaaaaaaa-1111-4111-8111-111111111111', 'totp', 'verified', now(), now()),
+  ('aaaaaaaa-2222-4222-8222-222222222223', 'aaaaaaaa-2222-4222-8222-222222222222', 'totp', 'verified', now(), now());
+SELECT set_config('request.jwt.claims', '{"aal":"aal2"}', true);
 
 DELETE FROM public.legacy_data_owner;
 INSERT INTO public.legacy_data_owner (auth_user_id)

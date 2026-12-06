@@ -229,7 +229,7 @@ function LoginForm() {
                       Enhanced security
                     </p>
                     <p>• Demo accounts do not use MFA</p>
-                    <p>• Secure MFA setup for other accounts is not yet available</p>
+                    <p>• Other accounts may require an authenticator app</p>
                     <p>• Session timeouts help protect accounts</p>
                   </div>
                 </div>

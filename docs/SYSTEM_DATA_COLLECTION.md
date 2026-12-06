@@ -32,7 +32,7 @@ Collection output does not confirm ingestion; wait for the agent's success messa
 
 Log access depends on the account running the agent and the host's OS configuration. The audit trail shows source status, recent host events, and OS-specific recommendations only for endpoints that have reported OS log collection. Settings control collection per endpoint, not Komra application audit events. Legacy audit preferences and custom source labels are retained but no longer used by these controls.
 
-Disabling a source does not delete previously stored events. Host events are deduplicated and expire after 90 days; expired records are pruned when an administrator opens the endpoint log view or settings. The agent limits each source to 500 events per run, caps individual messages at 4,000 characters, and does not separately collect Windows Security or authentication log files. Journal warnings may include authentication events. Use HTTPS for remote ingestion and protect the agent API key like any other credential.
+Disabling a source does not delete previously stored events. Host events are deduplicated and expire after 90 days; expired records are pruned when an administrator opens the endpoint log view or settings. On macOS, the collector has no verified stable per-record identifier: distinct events with the same timestamp, type, and message can be merged, so these logs are not an exact event count. The agent limits each source to 500 events per run, caps individual messages at 4,000 characters, and does not separately collect Windows Security or authentication log files. Journal warnings may include authentication events. Use HTTPS for remote ingestion and protect the agent API key like any other credential.
 
 ## Other collected data
 

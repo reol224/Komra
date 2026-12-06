@@ -79,6 +79,13 @@ export async function resolveOrganizationPrincipal(
     !["admin", "analyst", "viewer"].includes(profile.role)
   ) return null;
 
+  if (accessToken) {
+    const { data: authorizedUserId, error: authorizationError } =
+      await createOrganizationClient(request).rpc("current_application_user_id");
+    if (authorizationError) throw authorizationError;
+    if (authorizedUserId !== membership.user_id) return null;
+  }
+
   return {
     userId: membership.user_id,
     organizationId: membership.organization_id,

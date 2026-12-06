@@ -73,8 +73,11 @@ describe('AuthProvider cached user restoration', () => {
     vi.clearAllMocks();
     mocks.demoEnabled = true;
     localStorage.clear();
+    sessionStorage.clear();
     mocks.getUser.mockResolvedValue({ data: { user: { id: 'auth-user' } }, error: null });
-    mocks.rpc.mockResolvedValue({ data: 'regular-user', error: null });
+    mocks.rpc.mockResolvedValue({
+      data: { id: 'regular-user', email: 'analyst@example.com', role: 'analyst' }, error: null,
+    });
     mocks.from.mockReturnValue({
       select: () => ({ eq: () => ({ single: async () => ({
         data: { id: 'regular-user', email: 'analyst@example.com', role: 'analyst' },
@@ -91,7 +94,7 @@ describe('AuthProvider cached user restoration', () => {
     renderWithStoredUsers();
     expect(await screen.findByText('analyst@example.com')).toBeInTheDocument();
     expect(mocks.getUser).toHaveBeenCalled();
-    expect(mocks.rpc).toHaveBeenCalledWith('resolve_authenticated_application_user');
+    expect(mocks.rpc).toHaveBeenCalledWith('current_login_profile');
   });
 
   it('returns to sign-in for an expired regular session', async () => {

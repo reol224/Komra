@@ -69,15 +69,19 @@ supabase db push
 ```
 
 New-account setup is temporarily unavailable while its authorization is being
-secured. Direct client writes to user profiles are also disabled: user
-management and MFA setup require a secure server-side replacement. Demo
-accounts do not use MFA and use a separate organization with no access to
-customer data. Enable demo access only after applying and verifying the
-organization isolation migration in the target database.
-The current MFA screen is not a security boundary: server APIs and database
-policies do not enforce Supabase Auth's MFA assurance level, and the legacy
-profile flag does not prove that the current session completed MFA. Do not rely
-on it to protect an account until secure enrollment and enforcement are implemented.
+secured. Direct client writes to user profiles are also disabled; user
+management requires a secure server-side replacement. Demo accounts do not use
+MFA and use a separate organization with no access to customer data. Enable
+demo access only after applying and verifying the organization isolation migration.
+
+Deploy the authenticated MFA migration together with the matching application,
+after enabling TOTP enrollment and verification in Supabase Auth. Real admins
+and analysts must enroll and complete an authenticator challenge; viewers may
+defer enrollment, but must complete a challenge once enrolled. Database policies
+and organization APIs require the appropriate Supabase Auth assurance level;
+the legacy profile flag alone is not proof of MFA. Only TOTP factors are
+supported by the sign-in screen. Supabase Auth factor recovery requires an
+operator; Komra does not provide backup codes.
 Checkout and automatic checkout provisioning are
 paused until customer isolation is implemented.
 Direct global permission editing is also unavailable until an authorized,
