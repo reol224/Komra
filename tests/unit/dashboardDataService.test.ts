@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+vi.mock('@/lib/authenticatedFetch', () => ({
+  authenticatedFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+}));
+
 // Mock Supabase functions
 interface MockFns {
   from: ReturnType<typeof vi.fn>;
@@ -378,14 +382,12 @@ describe('DashboardDataService', () => {
       expect(endpoints[0].status).toBe('vulnerable');
     });
 
-    it('should return empty array on error', async () => {
+    it('should surface database errors', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mocks.from.mockReturnValue(pagedTable(null, { message: 'Database error' }));
 
-      const endpoints = await service.getEndpoints();
-
-      expect(endpoints).toEqual([]);
+      await expect(service.getEndpoints()).rejects.toThrow('Database error');
       expect(consoleSpy).toHaveBeenCalled();
 
       consoleSpy.mockRestore();
@@ -402,9 +404,7 @@ describe('DashboardDataService', () => {
         select: vi.fn().mockReturnValue(query),
       });
 
-      const endpoints = await service.getEndpoints();
-
-      expect(endpoints).toEqual([]);
+      await expect(service.getEndpoints()).rejects.toThrow('Network error');
 
       consoleSpy.mockRestore();
     });
@@ -477,7 +477,7 @@ describe('DashboardDataService', () => {
       expect(packages[0].name).toBe('node');
     });
 
-    it('should return empty array on error', async () => {
+    it('should surface package errors', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mocks.from.mockReturnValue({
@@ -486,9 +486,7 @@ describe('DashboardDataService', () => {
         }),
       });
 
-      const packages = await service.getPackagesForEndpoint('endpoint-1');
-
-      expect(packages).toEqual([]);
+      await expect(service.getPackagesForEndpoint('endpoint-1')).rejects.toThrow('Error');
 
       consoleSpy.mockRestore();
     });
@@ -664,14 +662,12 @@ describe('DashboardDataService', () => {
       expect(vulns[0].environment).toBe('Unknown');
     });
 
-    it('should return empty array on error', async () => {
+    it('should surface vulnerability errors', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mocks.from.mockReturnValue(pagedTable(null, { message: 'Error' }));
 
-      const vulns = await service.getVulnerabilities();
-
-      expect(vulns).toEqual([]);
+      await expect(service.getVulnerabilities()).rejects.toThrow('Error');
 
       consoleSpy.mockRestore();
     });
@@ -983,15 +979,12 @@ describe('DashboardDataService', () => {
       expect(metrics.totalEndpoints).toBe(3);
     });
 
-    it('should return zero metrics on error', async () => {
+    it('should surface errors rather than report zero metrics', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mocks.from.mockReturnValue(pagedTable(null, { message: 'Database error' }));
 
-      const metrics = await service.getRiskMetrics();
-
-      expect(metrics.criticalCount).toBe(0);
-      expect(metrics.totalEndpoints).toBe(0);
+      await expect(service.getRiskMetrics()).rejects.toThrow('Database error');
 
       consoleSpy.mockRestore();
     });
@@ -1021,16 +1014,14 @@ describe('DashboardDataService', () => {
       expect(packages[0].endpointId).toBe('e1');
     });
 
-    it('should return empty array on error', async () => {
+    it('should surface package errors', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mocks.from.mockReturnValue({
         select: () => Promise.resolve({ data: null, error: { message: 'Error' } }),
       });
 
-      const packages = await service.getPackages();
-
-      expect(packages).toEqual([]);
+      await expect(service.getPackages()).rejects.toThrow('Error');
 
       consoleSpy.mockRestore();
     });
@@ -1093,8 +1084,7 @@ describe('DashboardDataService', () => {
     it('should return arrays with zero values on empty vulnerabilities', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-      // Return empty array when there's an error in getVulnerabilities
-      mocks.from.mockReturnValue(pagedTable(null, { message: 'Error' }));
+      mocks.from.mockReturnValue(pagedTable([]));
 
       const distribution = await service.getVulnerabilityDistribution();
 
@@ -1115,6 +1105,13 @@ describe('DashboardDataService', () => {
       const upsertMock = vi.fn().mockResolvedValue({ error: null });
 
       mocks.from.mockImplementation((table: string) => {
+        if (table === 'endpoints') {
+          return {
+            select: () => ({
+              eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'endpoint-1' }, error: null }) }),
+            }),
+          };
+        }
         if (table === 'endpoint_packages') {
           return {
             select: () => ({
@@ -1140,10 +1137,19 @@ describe('DashboardDataService', () => {
     it('should throw error when fetching packages fails', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-      mocks.from.mockReturnValue({
-        select: () => ({
-          eq: () => Promise.resolve({ data: null, error: { message: 'Database error' } }),
-        }),
+      mocks.from.mockImplementation((table: string) => {
+        if (table === 'endpoints') {
+          return {
+            select: () => ({
+              eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'endpoint-1' }, error: null }) }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => Promise.resolve({ data: null, error: { message: 'Database error' } }),
+          }),
+        };
       });
 
       await expect(service.triggerVulnerabilityAssessment('endpoint-1')).rejects.toThrow('Failed to get endpoint packages');
@@ -1156,7 +1162,9 @@ describe('DashboardDataService', () => {
     it('should update endpoint status successfully', async () => {
       mocks.from.mockReturnValue({
         update: () => ({
-          eq: () => Promise.resolve({ error: null }),
+          eq: () => ({
+            select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'endpoint-1' }, error: null }) }),
+          }),
         }),
       });
 
@@ -1168,7 +1176,9 @@ describe('DashboardDataService', () => {
 
       mocks.from.mockReturnValue({
         update: () => ({
-          eq: () => Promise.resolve({ error: { message: 'Update failed' } }),
+          eq: () => ({
+            select: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: { message: 'Update failed' } }) }),
+          }),
         }),
       });
 

@@ -1,4 +1,6 @@
 import { supabase } from './supabase';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { authenticatedFetch } from './authenticatedFetch';
 import { getSeverityChartColor, getStatusChartColor } from './dashboardBadgeStyles';
 
 const PAGE_SIZE = 1000;
@@ -162,11 +164,12 @@ export interface AgentThreatAssignment {
 }
 
 export class DashboardDataService {
+  constructor(private readonly client: SupabaseClient = supabase) {}
 
   async getAgentSystemHealth(): Promise<AgentHealthEndpoint[]> {
     let endpoints;
     try {
-      endpoints = await fetchAllPages((start, end) => supabase
+      endpoints = await fetchAllPages((start, end) => this.client
         .from('endpoints')
         .select('id, hostname, os_type, last_scan, updated_at, metadata', { count: 'exact' })
         .filter('metadata->>collection_source', 'eq', 'agent')
@@ -201,7 +204,7 @@ export class DashboardDataService {
   }
 
   async getThreatAssignees(): Promise<ThreatAssignee[]> {
-    const { data, error } = await supabase
+    const { data, error } = await this.client
       .from('users')
       .select('id, email, full_name, role')
       .in('role', ['admin', 'analyst'])
@@ -215,7 +218,7 @@ export class DashboardDataService {
   }
 
   async getAssignedAgentThreats(assigneeId?: string): Promise<AgentThreatAssignment[]> {
-    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    const { data: { session }, error: sessionError } = await this.client.auth.getSession();
     if (sessionError) {
       throw new Error(`Unable to verify the current session: ${sessionError.message}`);
     }
@@ -250,11 +253,11 @@ export class DashboardDataService {
     priority: 'critical' | 'high' | 'medium' | 'low';
     notes: string;
   }): Promise<void> {
-    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    const { data: { session }, error: sessionError } = await this.client.auth.getSession();
     if (sessionError) {
       throw new Error(`Unable to verify the current session: ${sessionError.message}`);
     }
-    const { data: cve, error: cveError } = await supabase
+    const { data: cve, error: cveError } = await this.client
       .from('cves')
       .select('id')
       .eq('cve_id', input.cveId)
@@ -288,7 +291,7 @@ export class DashboardDataService {
     level: string;
     notes: string;
   }): Promise<void> {
-    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    const { data: { session }, error: sessionError } = await this.client.auth.getSession();
     if (sessionError) {
       throw new Error(`Unable to verify the current session: ${sessionError.message}`);
     }
@@ -313,7 +316,7 @@ export class DashboardDataService {
   async getAgentInventoryStats(): Promise<AgentInventoryStats> {
     let endpoints;
     try {
-      endpoints = await fetchAllPages((start, end) => supabase
+      endpoints = await fetchAllPages((start, end) => this.client
         .from('endpoints')
         .select('id, last_scan, metadata', { count: 'exact' })
         .filter('metadata->>collection_source', 'eq', 'agent')
@@ -348,7 +351,7 @@ export class DashboardDataService {
   
   async getEndpoints(): Promise<DashboardEndpoint[]> {
     try {
-      const endpoints = await fetchAllPages((start, end) => supabase
+      const endpoints = await fetchAllPages((start, end) => this.client
         .from('endpoints')
         .select(`
           id,
@@ -409,13 +412,13 @@ export class DashboardDataService {
       });
     } catch (error) {
       console.error('Error in getEndpoints:', error);
-      return [];
+      throw error;
     }
   }
 
   async getPackagesForEndpoint(endpointId: string): Promise<DashboardPackage[]> {
     try {
-      const { data: endpointPackages, error } = await supabase
+      const { data: endpointPackages, error } = await this.client
         .from('endpoint_packages')
         .select(`
           id,
@@ -434,8 +437,7 @@ export class DashboardDataService {
         .eq('endpoint_id', endpointId);
 
       if (error) {
-        console.error('Error fetching packages:', error);
-        return [];
+        throw new Error(`Failed to fetch packages: ${error.message}`);
       }
 
       return endpointPackages.map(ep => {
@@ -468,13 +470,13 @@ export class DashboardDataService {
       }).filter(pkg => pkg.id); // Filter out any packages without valid data
     } catch (error) {
       console.error('Error in getPackagesForEndpoint:', error);
-      return [];
+      throw error;
     }
   }
 
   async getVulnerabilities(): Promise<DashboardVulnerability[]> {
     try {
-      const vulnerabilities = await fetchAllPages((start, end) => supabase
+      const vulnerabilities = await fetchAllPages((start, end) => this.client
         .from('vulnerabilities')
         .select(`
           id,
@@ -513,14 +515,14 @@ export class DashboardDataService {
       });
     } catch (error) {
       console.error('Error fetching vulnerabilities:', error);
-      return [];
+      throw error;
     }
   }
 
   async getAgentVulnerabilities(): Promise<DashboardVulnerability[]> {
     let vulnerabilities;
     try {
-      vulnerabilities = await fetchAllPages((start, end) => supabase
+      vulnerabilities = await fetchAllPages((start, end) => this.client
         .from('vulnerabilities')
         .select(`
         id,
@@ -605,22 +607,13 @@ export class DashboardDataService {
       };
     } catch (error) {
       console.error('Error calculating risk metrics:', error);
-      return {
-        criticalCount: 0,
-        highCount: 0,
-        mediumCount: 0,
-        lowCount: 0,
-        totalEndpoints: 0,
-        healthyEndpoints: 0,
-        vulnerableEndpoints: 0,
-        criticalEndpoints: 0
-      };
+      throw error;
     }
   }
 
   async getPackages(): Promise<DashboardPackage[]> {
     try {
-      const { data: packages, error } = await supabase
+      const { data: packages, error } = await this.client
         .from('packages')
         .select(`
           id,
@@ -637,8 +630,7 @@ export class DashboardDataService {
         `);
 
       if (error) {
-        console.error('Error fetching packages:', error);
-        return [];
+        throw new Error(`Failed to fetch packages: ${error.message}`);
       }
 
       return packages.map(pkg => ({
@@ -653,14 +645,14 @@ export class DashboardDataService {
       }));
     } catch (error) {
       console.error('Error fetching packages:', error);
-      return [];
+      throw error;
     }
   }
 
   // Utility method to trigger system data collection
   async triggerDataCollection(): Promise<{ success: boolean; message: string }> {
     try {
-      const response = await fetch('/api/system-data', {
+      const response = await authenticatedFetch('/api/system-data', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -759,18 +751,18 @@ export class DashboardDataService {
       };
     } catch (error) {
       console.error('Error in getVulnerabilityDistribution:', error);
-      return {
-        severityData: [],
-        environmentData: [],
-        statusData: []
-      };
+      throw error;
     }
   }
 
   async triggerVulnerabilityAssessment(endpointId: string): Promise<void> {
     try {
+      const { data: endpoint, error: endpointError } = await this.client
+        .from('endpoints').select('id').eq('id', endpointId).maybeSingle();
+      if (endpointError) throw new Error(`Failed to verify endpoint: ${endpointError.message}`);
+      if (!endpoint) throw new Error('Endpoint not found or not authorized');
       // Get endpoint packages
-      const { data: endpointPackages, error: packagesError } = await supabase
+      const { data: endpointPackages, error: packagesError } = await this.client
         .from('endpoint_packages')
         .select(`
           id,
@@ -805,7 +797,7 @@ export class DashboardDataService {
 
       // Insert vulnerabilities
       for (const vuln of mockVulnerabilities) {
-        await supabase
+        const { error } = await this.client
           .from('vulnerabilities')
           .upsert({
             endpoint_id: endpointId,
@@ -818,6 +810,7 @@ export class DashboardDataService {
           }, {
             onConflict: 'endpoint_id,cve_id'
           });
+        if (error) throw new Error(`Failed to store vulnerability: ${error.message}`);
       }
 
       console.log(`✅ Vulnerability assessment completed for endpoint ${endpointId}`);
@@ -829,14 +822,17 @@ export class DashboardDataService {
 
   async updateEndpointStatus(endpointId: string, status: 'healthy' | 'vulnerable' | 'critical'): Promise<void> {
     try {
-      const { error } = await supabase
+      const { data, error } = await this.client
         .from('endpoints')
         .update({ status })
-        .eq('id', endpointId);
+        .eq('id', endpointId)
+        .select('id')
+        .maybeSingle();
 
       if (error) {
         throw new Error(`Failed to update endpoint status: ${error.message}`);
       }
+      if (!data) throw new Error('Endpoint not found or not authorized');
     } catch (error) {
       console.error('Error in updateEndpointStatus:', error);
       throw error;

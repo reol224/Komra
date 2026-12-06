@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+vi.mock('@/lib/authenticatedFetch', () => ({
+  authenticatedFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+}));
+
 // Mock Supabase functions
 interface MockFns {
   from: ReturnType<typeof vi.fn>;
@@ -356,6 +360,13 @@ describe('DashboardDataService Integration Tests', () => {
       const upsertMock = vi.fn().mockResolvedValue({ error: null });
 
       mocks.from.mockImplementation((table: string) => {
+        if (table === 'endpoints') {
+          return {
+            select: () => ({
+              eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'prod-server-1' }, error: null }) }),
+            }),
+          };
+        }
         if (table === 'endpoint_packages') {
           return {
             select: () => ({
@@ -389,7 +400,7 @@ describe('DashboardDataService Integration Tests', () => {
     it('should update endpoint status to healthy', async () => {
       mocks.from.mockReturnValue({
         update: () => ({
-          eq: () => Promise.resolve({ error: null }),
+          eq: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'endpoint-1' }, error: null }) }) }),
         }),
       });
 
@@ -399,7 +410,7 @@ describe('DashboardDataService Integration Tests', () => {
     it('should update endpoint status to vulnerable', async () => {
       mocks.from.mockReturnValue({
         update: () => ({
-          eq: () => Promise.resolve({ error: null }),
+          eq: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'endpoint-1' }, error: null }) }) }),
         }),
       });
 
@@ -409,7 +420,7 @@ describe('DashboardDataService Integration Tests', () => {
     it('should update endpoint status to critical', async () => {
       mocks.from.mockReturnValue({
         update: () => ({
-          eq: () => Promise.resolve({ error: null }),
+          eq: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'endpoint-1' }, error: null }) }) }),
         }),
       });
 
@@ -423,11 +434,8 @@ describe('DashboardDataService Integration Tests', () => {
 
       mocks.from.mockReturnValue(pagedTable(null, { message: 'Connection refused' }));
 
-      const endpoints = await service.getEndpoints();
-      expect(endpoints).toEqual([]);
-
-      const metrics = await service.getRiskMetrics();
-      expect(metrics.totalEndpoints).toBe(0);
+      await expect(service.getEndpoints()).rejects.toThrow('Connection refused');
+      await expect(service.getRiskMetrics()).rejects.toThrow('Connection refused');
 
       consoleSpy.mockRestore();
     });

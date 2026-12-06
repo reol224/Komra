@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const { mockFrom, mockGetUser, mockRpc } = vi.hoisted(() => ({
+const { mockFrom, mockGetUser, mockRpc, demoState } = vi.hoisted(() => ({
   mockFrom: vi.fn(),
   mockGetUser: vi.fn(),
   mockRpc: vi.fn(),
+  demoState: { enabled: true },
 }));
 
+vi.mock('@/lib/demoAccounts', () => ({
+  get DEMO_DATA_ACCESS_AVAILABLE() { return demoState.enabled; },
+}));
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     from: mockFrom,
@@ -25,7 +29,11 @@ afterEach(() => {
 describe('GET /api/cves/[cveId]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetUser.mockResolvedValue({ data: { user: { id: 'auth-user-1' } }, error: null });
+    demoState.enabled = true;
+    mockGetUser.mockResolvedValue({
+      data: { user: { id: 'auth-user-1', email: 'user@example.test', email_confirmed_at: '2026-01-01' } },
+      error: null,
+    });
     mockRpc.mockResolvedValue({ data: true, error: null });
     mockFrom.mockImplementation((table: string) => {
       const query = {
@@ -36,8 +44,12 @@ describe('GET /api/cves/[cveId]', () => {
         maybeSingle: vi.fn().mockResolvedValue({
           data: table === 'application_sessions'
             ? { user_id: 'user-1' }
+            : table === 'organization_memberships'
+              ? { user_id: 'user-1', organization_id: 'org-1' }
+              : table === 'organizations'
+                ? { is_demo: true }
             : table === 'users'
-              ? { role: 'analyst' }
+              ? { role: 'analyst', organization_id: 'org-1' }
               : { granted: true },
           error: null,
         }),
@@ -80,7 +92,7 @@ describe('GET /api/cves/[cveId]', () => {
 
     const response = await GET(
       new NextRequest('http://localhost/api/cves/CVE-2025-12345', {
-        headers: { Cookie: 'komra_demo_session=valid-session' },
+        headers: { Authorization: 'Bearer verified-token' },
       }),
       { params: Promise.resolve({ cveId: 'CVE-2025-12345' }) },
     );
@@ -119,7 +131,7 @@ describe('GET /api/cves/[cveId]', () => {
 
     const response = await GET(
       new NextRequest('http://localhost/api/cves/CVE-2025-54321', {
-        headers: { Cookie: 'komra_demo_session=valid-session' },
+        headers: { Authorization: 'Bearer verified-token' },
       }),
       { params: Promise.resolve({ cveId: 'CVE-2025-54321' }) },
     );
@@ -136,6 +148,22 @@ describe('GET /api/cves/[cveId]', () => {
     vi.stubGlobal('fetch', fetchMock);
     const response = await GET(
       new NextRequest('http://localhost/api/cves/CVE-2025-54321'),
+      { params: Promise.resolve({ cveId: 'CVE-2025-54321' }) },
+    );
+
+    expect(response.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockRpc).not.toHaveBeenCalled();
+  });
+
+  it('blocks demo sessions while demo data access is unavailable', async () => {
+    demoState.enabled = false;
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await GET(
+      new NextRequest('http://localhost/api/cves/CVE-2025-54321', {
+        headers: { Cookie: 'komra_demo_session=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+      }),
       { params: Promise.resolve({ cveId: 'CVE-2025-54321' }) },
     );
 
@@ -167,7 +195,7 @@ describe('GET /api/cves/[cveId]', () => {
     vi.stubGlobal('fetch', fetchMock);
     const response = await GET(
       new NextRequest('http://localhost/api/cves/CVE-2025-54321', {
-        headers: { Cookie: 'komra_demo_session=valid-session' },
+        headers: { Authorization: 'Bearer verified-token' },
       }),
       { params: Promise.resolve({ cveId: 'CVE-2025-54321' }) },
     );
@@ -186,7 +214,7 @@ describe('GET /api/cves/[cveId]', () => {
     vi.stubGlobal('fetch', fetchMock);
     const response = await GET(
       new NextRequest('http://localhost/api/cves/CVE-2025-54321', {
-        headers: { Cookie: 'komra_demo_session=valid-session' },
+        headers: { Authorization: 'Bearer verified-token' },
       }),
       { params: Promise.resolve({ cveId: 'CVE-2025-54321' }) },
     );

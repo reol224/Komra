@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { toast } from '@/components/ui/use-toast';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
 interface NotificationContextType {
   isSupported: boolean;
@@ -34,6 +35,8 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   const [serviceWorkerRegistration, setServiceWorkerRegistration] = useState<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
+    const handlePushRemoved = () => setIsSubscribed(false);
+    window.addEventListener('komra:push-unsubscribed', handlePushRemoved);
     // Check if notifications are supported
     if ('Notification' in window && 'serviceWorker' in navigator) {
       setIsSupported(true);
@@ -42,6 +45,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
       // Register service worker
       registerServiceWorker();
     }
+    return () => window.removeEventListener('komra:push-unsubscribed', handlePushRemoved);
   }, []);
 
   const registerServiceWorker = async () => {
@@ -87,7 +91,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   };
 
   const subscribe = async (): Promise<boolean> => {
-    if (!serviceWorkerRegistration || permission !== 'granted') return false;
+    if (!serviceWorkerRegistration || Notification.permission !== 'granted') return false;
     
     try {
       // Get VAPID public key from environment
@@ -97,16 +101,14 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
         throw new Error('VAPID public key not configured');
       }
       
-      const subscription = await serviceWorkerRegistration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource
-      });
-      
-      // Send subscription to server
-      console.log('Push subscription:', subscription);
+      const subscription = await serviceWorkerRegistration.pushManager.getSubscription()
+        || await serviceWorkerRegistration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource
+        });
       
       // Save subscription to database
-      const response = await fetch('/api/notifications', {
+      const response = await authenticatedFetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -146,32 +148,23 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
     try {
       const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
       if (subscription) {
-        // Unsubscribe from database first
-        const response = await fetch('/api/notifications', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'unsubscribe',
-            subscription: subscription
-          })
-        });
-        
-        const result = await response.json();
-        
-        if (!result.success) {
-          console.warn('Failed to remove subscription from database:', result.error);
+        let serverRemoved = false;
+        try {
+          const response = await authenticatedFetch('/api/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'unsubscribe', subscription })
+          });
+          const result = await response.json();
+          serverRemoved = response.ok && result.success;
+          if (!serverRemoved) console.warn('Failed to remove subscription from database:', result.error);
+        } catch (error) {
+          console.error('Error removing subscription from database:', error);
         }
-        
-        // Then unsubscribe from browser
-        await subscription.unsubscribe();
-        setIsSubscribed(false);
-        
-        toast({
-          title: "Notifications Disabled",
-          description: "You'll no longer receive push notifications.",
-        });
-        
-        return true;
+
+        const browserRemoved = await subscription.unsubscribe();
+        if (browserRemoved) setIsSubscribed(false);
+        return serverRemoved && browserRemoved;
       }
       return false;
     } catch (error) {
@@ -182,7 +175,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
 
   const sendTestNotification = async () => {
     try {
-      const response = await fetch('/api/notifications', {
+      const response = await authenticatedFetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

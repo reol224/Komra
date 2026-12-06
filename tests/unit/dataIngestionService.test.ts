@@ -42,6 +42,7 @@ vi.mock('@supabase/supabase-js', () => {
 
 // Import after mocking
 import { DataIngestionService } from '@/lib/dataIngestionService';
+import { supabase } from '@/lib/supabase';
 import { MachineData, SystemInfo, SystemPackage } from '@/lib/systemDataCollector';
 
 // Helper to get mocks
@@ -107,7 +108,7 @@ describe('DataIngestionService', () => {
       data: [{ id: 'endpoint-1', hostname: 'test-server-01' }],
       error: null,
     });
-    service = new DataIngestionService();
+    service = new DataIngestionService(supabase, 'organization-1');
   });
 
   afterEach(() => {
@@ -510,6 +511,7 @@ describe('DataIngestionService', () => {
       expect(mockScanEndpointForKnownVulnerabilities).toHaveBeenCalledWith(
         expect.anything(),
         'endpoint-1',
+        'organization-1',
       );
       expect(consoleSpy).toHaveBeenCalledWith('🔍 Scanning endpoint endpoint-1 for vulnerabilities...');
       expect(consoleSpy).toHaveBeenCalledWith(

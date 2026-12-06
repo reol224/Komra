@@ -1,11 +1,14 @@
 import SystemDataCollector, { MachineData } from '../lib/systemDataCollector';
-import { supabase } from './supabase';
 import { scanEndpointForKnownVulnerabilities } from './vulnerabilityDetection';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 export class DataIngestionService {
   private collector: SystemDataCollector;
 
-  constructor() {
+  constructor(
+    private readonly client: SupabaseClient,
+    private readonly organizationId: string,
+  ) {
     this.collector = new SystemDataCollector();
   }
 
@@ -37,6 +40,7 @@ export class DataIngestionService {
   }
 
   private async storeSystemData(machineData: MachineData): Promise<void> {
+    const supabase = this.client;
     const { data: endpointRows, error: endpointError } = await supabase.rpc(
       'upsert_local_endpoint',
       {
@@ -77,13 +81,14 @@ export class DataIngestionService {
         const { data: packageData, error: packageError } = await supabase
           .from('packages')
           .upsert({
+            organization_id: this.organizationId,
             name: pkg.name,
             version: pkg.version,
             vendor: pkg.vendor,
             package_type: pkg.package_type,
             description: pkg.description
           }, {
-            onConflict: 'name,version,package_type'
+            onConflict: 'organization_id,name,version,package_type'
           })
           .select()
           .single();
@@ -97,6 +102,7 @@ export class DataIngestionService {
         const { error: linkError } = await supabase
           .from('endpoint_packages')
           .upsert({
+            organization_id: this.organizationId,
             endpoint_id: endpoint.id,
             package_id: packageData.id,
             installed_date: pkg.installed_date,
@@ -118,7 +124,7 @@ export class DataIngestionService {
   }
 
   async getStoredSystemData(hostname?: string): Promise<any> {
-    let query = supabase
+    let query = this.client
       .from('endpoints')
       .select(`
         *,
@@ -143,7 +149,7 @@ export class DataIngestionService {
 
   async scanForVulnerabilities(endpointId: string): Promise<void> {
     console.log(`🔍 Scanning endpoint ${endpointId} for vulnerabilities...`);
-    const scanResult = await scanEndpointForKnownVulnerabilities(supabase, endpointId);
+    const scanResult = await scanEndpointForKnownVulnerabilities(this.client, endpointId, this.organizationId);
     console.log(
       `🚨 Found ${scanResult.matches} OSV matches across ${scanResult.scannedPackages} supported packages`,
     );

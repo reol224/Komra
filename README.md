@@ -52,7 +52,10 @@ SUPABASE_PROJECT_ID=your_project_id
 
 ### 4. Set Up Database
 
-Run the Supabase migrations to create the required database schema:
+Run the Supabase migrations to create the required database schema on a new,
+empty database. For an existing database, first back it up and reconcile its
+schema and migration history: older migrations contain demo data and password
+updates and must not be blindly replayed against existing accounts.
 
 ```bash
 # Ensure you have Supabase CLI installed
@@ -64,6 +67,73 @@ supabase link --project-ref your_project_ref
 # Run migrations
 supabase db push
 ```
+
+New-account setup is temporarily unavailable while its authorization is being
+secured. Direct client writes to user profiles are also disabled; user
+management requires a secure server-side replacement. Demo accounts do not use
+MFA and use a separate organization with no access to customer data. Enable
+demo access only after applying and verifying the organization isolation migration.
+
+Deploy the authenticated MFA migration together with the matching application,
+after enabling TOTP enrollment and verification in Supabase Auth. Real admins
+and analysts must enroll and complete an authenticator challenge; viewers may
+defer enrollment, but must complete a challenge once enrolled. Database policies
+and organization APIs require the appropriate Supabase Auth assurance level;
+the legacy profile flag alone is not proof of MFA. Only TOTP factors are
+supported by the sign-in screen. Supabase Auth factor recovery requires an
+operator; Komra does not provide backup codes.
+Checkout and automatic checkout provisioning are
+paused until customer isolation is implemented.
+Direct global permission editing is also unavailable until an authorized,
+organization-scoped replacement is implemented.
+The legacy-data owner designation identifies a verified Auth account. The
+organization isolation migration assigns existing application records to a
+legacy organization and places the built-in demo accounts in a separate demo
+organization. Apply the migration and deploy the matching application together;
+back up and verify the database first. The designated Auth account cannot be
+deleted until an operator removes or changes the designation.
+
+When a verified owner's email matches a different existing legacy profile, the
+operator must verify the identity independently and explicitly approve the link
+before designating that owner. From a trusted database session, call
+`public.approve_legacy_owner_profile(auth_user_id, profile_id)` with the
+verified UUIDs. The profile must belong to the legacy organization and must
+not already be linked to another Auth account. The profile UUID is preserved;
+email alone never approves a link. Transferring or deleting the designation
+revokes the previous owner's legacy membership and administrator role.
+
+Before a new isolation cutover, historical references from legacy triage actions
+and remediation plans to demo profiles are cleared and preserved for operators.
+References cannot be added back during the cutover. The original references are
+then moved to the operator-only `reconciled_legacy_user_references` table. An
+additional post-isolation reconciliation handles existing installations; any
+other cross-organization references stop it for manual investigation. Keep the
+app offline until the entire migration sequence completes.
+
+The pre-cutover migration was added after the original isolation migration was
+released. Existing installations must back up and verify their database, then
+include out-of-order migrations when deploying this sequence
+(`supabase db push --include-all`). Do not blindly replay unrelated historical
+migrations on an existing database.
+
+The existing `KOMRA_AGENT_API_KEY` is bound to the legacy organization after
+the isolation migration. Organization administrators can create and revoke
+separate agent credentials through `/api/admin/agent-credentials`; a new key
+is returned only once. Existing push subscriptions are deactivated during the
+migration and must be subscribed again. The push-ownership migration deactivates
+any remaining duplicate active endpoints. Deploy it together with the matching
+application, then use **Re-enable for this account** in notification settings
+after signing in. User and session management remain
+read-only until secure organization-scoped mutation workflows are implemented;
+the legacy session-management list does not track new sign-ins.
+
+Password sign-in uses the application server so rejected credentials can be
+audited. The server attributes a failure only when it can resolve a unique
+organization; the attempted email remains an unverified claim. Other failures
+are stored in the operator-only `operator_authentication_failures` table.
+Deploy the failed-sign-in migration with the corresponding application code.
+Supabase Auth's upstream rate limits apply to these server-originated requests;
+configure appropriate application and proxy rate limits before public use.
 
 ### 5. Run Development Server
 

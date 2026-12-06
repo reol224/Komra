@@ -111,11 +111,18 @@ export default function NotificationSettings() {
   const handleDisableNotifications = async () => {
     setIsLoading(true);
     try {
-      await unsubscribe();
-      toast({
-        title: "Notifications Disabled",
-        description: "Push notifications have been disabled successfully.",
-      });
+      if (await unsubscribe()) {
+        toast({
+          title: "Notifications Disabled",
+          description: "Push notifications have been disabled successfully.",
+        });
+      } else {
+        toast({
+          title: "Unable to fully disable notifications",
+          description: "Please sign in and retry, or check your browser notification settings.",
+          variant: "destructive",
+        });
+      }
     } catch (error) {
       console.error('Error disabling notifications:', error);
       toast({
@@ -131,7 +138,7 @@ export default function NotificationSettings() {
   const getPermissionStatus = () => {
     // Check both permission and subscription status
     if (permission === 'granted' && isSubscribed) {
-      return { text: 'Enabled', variant: 'default' as const, icon: Bell };
+      return { text: 'Browser subscribed', variant: 'default' as const, icon: Bell };
     } else if (permission === 'denied') {
       return { text: 'Blocked', variant: 'destructive' as const, icon: BellOff };
     } else {
@@ -189,7 +196,7 @@ export default function NotificationSettings() {
               <Label className="text-base font-medium">Browser Notifications</Label>
               <p className="text-sm text-muted-foreground">
                 {(permission === 'granted' && isSubscribed)
-                  ? 'Notifications are enabled and working'
+                  ? 'A browser subscription exists. Re-enable it for the current account if needed.'
                   : permission === 'denied'
                   ? 'Notifications are blocked. Enable them in your browser settings.'
                   : 'Click to enable browser notifications'
@@ -228,7 +235,15 @@ export default function NotificationSettings() {
           {isSubscribed && (
             <div className="flex items-center gap-2 text-sm text-green-600">
               <Shield className="h-4 w-4" />
-              Push notifications are active
+              Browser subscription available
+            </div>
+          )}
+          {permission === 'granted' && (
+            <div className="space-y-2 text-sm text-muted-foreground">
+              <p>After signing in or changing accounts, re-enable notifications to associate this browser with your current organization.</p>
+              <Button variant="outline" size="sm" onClick={handleEnableNotifications} disabled={isLoading}>
+                Re-enable for this account
+              </Button>
             </div>
           )}
         </CardContent>

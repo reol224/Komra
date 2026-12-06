@@ -6,11 +6,14 @@
  * Supports Windows, Linux, and macOS
  */
 
-const { exec, execFile } = require('child_process');
+const { exec, execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
+const { createHash } = require('crypto');
+const logSourceCatalog = require('../src/lib/logSourceCatalog.json');
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -66,10 +69,13 @@ class KomraAgent {
     try {
       const systemInfo = await this.getSystemInfo();
       const packages = await this.getInstalledPackages();
+      const enabledSources = await this.getEnabledLogSources(systemInfo.hostname);
+      const logCollection = await this.collectOsLogs(enabledSources);
       
       const machineData = {
         endpoint: systemInfo,
         packages,
+        log_collection: logCollection,
         last_scan: new Date().toISOString()
       };
 
@@ -77,12 +83,246 @@ class KomraAgent {
       this.log(`  - OS: ${systemInfo.os_type} ${systemInfo.os_version}`);
       this.log(`  - Packages: ${packages.length}`);
       this.log(`  - Services: ${systemInfo.running_services.length}`);
+      this.log(`  - OS log events: ${logCollection.events.length}`);
 
       return machineData;
     } catch (error) {
       this.log(`Error collecting system data: ${error.message}`);
       throw error;
     }
+  }
+
+  async getEnabledLogSources(hostname) {
+    if (!this.apiKey) throw new Error('API key not configured');
+    const url = new URL(this.apiEndpoint);
+    url.searchParams.set('hostname', hostname);
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${this.apiKey}` },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) throw new Error(`Unable to load host log settings (HTTP ${response.status})`);
+    const data = await response.json();
+    const supported = new Set(Object.values(logSourceCatalog)
+      .flatMap((family) => family.sources)
+      .filter((source) => source.collectedByAgent)
+      .map((source) => source.id));
+    if (!Array.isArray(data.enabledSources) ||
+        data.enabledSources.some((source) => typeof source !== 'string' || !supported.has(source))) {
+      throw new Error('Invalid host log settings received from server');
+    }
+    return new Set(data.enabledSources);
+  }
+
+  async collectOsLogs(enabledSources) {
+    const sources = {};
+    const events = [];
+    const family = this.platform === 'win32'
+      ? 'windows'
+      : this.platform === 'darwin'
+        ? 'macos'
+        : this.platform === 'linux'
+          ? 'linux'
+          : null;
+
+    if (!family) {
+      return {
+        collected_at: new Date().toISOString(),
+        policy_version: 1,
+        sources,
+        events,
+      };
+    }
+
+    const collectors = {
+      windows: [
+        ['windows-system', () => this.getWindowsEventLogs('System')],
+        ['windows-application', () => this.getWindowsEventLogs('Application')],
+      ],
+      linux: [
+        ['linux-journal', () => this.getLinuxJournalLogs()],
+      ],
+      macos: [
+        ['macos-unified', () => this.getMacUnifiedLogs()],
+      ],
+    };
+
+    const recommendedSources = new Set(
+      logSourceCatalog[family].sources
+        .filter((source) => source.collectedByAgent)
+        .map((source) => source.id)
+    );
+    for (const [source, collect] of collectors[family]) {
+      if (!recommendedSources.has(source) || !enabledSources.has(source)) continue;
+      try {
+        const sourceEvents = await collect();
+        sources[source] = { status: 'collected', event_count: sourceEvents.length };
+        events.push(...sourceEvents);
+      } catch (error) {
+        const permissionError = /permission|access denied|not permitted/i.test(error.message);
+        sources[source] = {
+          status: permissionError ? 'permission_required' : 'unavailable',
+          event_count: 0,
+        };
+        this.log(`Warning: Unable to collect ${source}: ${error.message}`);
+      }
+    }
+
+    return {
+      collected_at: new Date().toISOString(),
+      policy_version: 1,
+      sources,
+      events,
+    };
+  }
+
+  async getWindowsEventLogs(channel) {
+    const script = [
+      "$since = (Get-Date).AddHours(-24)",
+      `$filter = @{ LogName = '${channel}'; StartTime = $since; Level = 1,2,3 }`,
+      "try { Get-WinEvent -FilterHashtable $filter -MaxEvents 500 -ErrorAction Stop | Select-Object @{Name='TimeCreated';Expression={$_.TimeCreated.ToUniversalTime().ToString('o')}}, @{Name='RecordId';Expression={if ($null -ne $_.RecordId) { $_.RecordId.ToString() } else { $null }}}, LevelDisplayName, Id, ProviderName, Message | ConvertTo-Json -Compress } catch { if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { '[]' } else { throw } }",
+    ].join('; ');
+    const { stdout } = await execFileAsync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      script,
+    ], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
+    const rows = stdout.trim() ? JSON.parse(stdout) : [];
+    const source = channel === 'System' ? 'windows-system' : 'windows-application';
+    return (Array.isArray(rows) ? rows : [rows]).map((row) => ({
+      source,
+      occurred_at: new Date(row.TimeCreated).toISOString(),
+      severity: this.normalizeLogSeverity(row.LevelDisplayName),
+      message: String(row.Message || '').slice(0, 4000),
+      metadata: {
+        event_id: row.Id,
+        provider: String(row.ProviderName || '').slice(0, 256),
+        ...(row.RecordId != null ? { record_id: String(row.RecordId) } : {}),
+        record_time: row.TimeCreated,
+      },
+    })).filter((event) => event.message);
+  }
+
+  async getLinuxJournalLogs() {
+    const { stdout } = await execFileAsync('journalctl', [
+      '--since=24 hours ago',
+      '--priority=warning',
+      '--output=json',
+      '--no-pager',
+      '--quiet',
+      '-n',
+      '500',
+    ], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
+    return stdout.split(/\r?\n/).filter(Boolean).map((line) => {
+      const row = JSON.parse(line);
+      const timestamp = Number(row.__REALTIME_TIMESTAMP);
+      const occurredAt = Number.isSafeInteger(timestamp)
+        ? new Date(Math.floor(timestamp / 1000))
+        : null;
+      return {
+        source: 'linux-journal',
+        occurred_at: occurredAt && !Number.isNaN(occurredAt.getTime())
+          ? occurredAt.toISOString().replace('Z', `${String(timestamp % 1000).padStart(3, '0')}Z`)
+          : '',
+        severity: this.normalizeLogSeverity(row.PRIORITY),
+        message: String(row.MESSAGE || '').slice(0, 4000),
+        metadata: {
+          process: String(row.SYSLOG_IDENTIFIER || row._COMM || '').slice(0, 256),
+          unit: String(row._SYSTEMD_UNIT || '').slice(0, 256),
+          event_id: String(row.MESSAGE_ID || '').slice(0, 256),
+          ...(typeof row.__CURSOR === 'string' ? {
+            record_id: createHash('sha256').update(row.__CURSOR).digest('hex'),
+          } : {}),
+        },
+      };
+    }).filter((event) => event.message && Number.isFinite(Date.parse(event.occurred_at)));
+  }
+
+  async getMacUnifiedLogs() {
+    const child = spawn('/usr/bin/log', [
+      'show',
+      '--last',
+      '24h',
+      '--style',
+      'ndjson',
+      '--no-pager',
+      '--predicate',
+      'messageType == error OR messageType == fault',
+    ], { timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const completion = new Promise((resolve) => {
+      child.once('error', (error) => resolve({ error }));
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(0, 8192); });
+    let rows;
+    try {
+      rows = await this.readMacLogRows(child.stdout);
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await completion;
+      throw error;
+    }
+    const result = await completion;
+    if (result.error) throw result.error;
+    if (result.code !== 0) {
+      throw new Error(`macOS log query failed (${result.signal || result.code}): ${stderr.trim()}`);
+    }
+    return rows.map((row) => ({
+      source: 'macos-unified',
+      occurred_at: new Date(row.timestamp).toISOString(),
+      severity: this.normalizeLogSeverity(row.messageType),
+      message: String(row.eventMessage || '').slice(0, 4000),
+      metadata: {
+        process: String(row.process || '').slice(0, 256),
+        subsystem: String(row.subsystem || '').slice(0, 256),
+        category: String(row.category || '').slice(0, 256),
+        event_id: String(row.eventType || '').slice(0, 256),
+        record_time: String(row.timestamp || '').slice(0, 256),
+      },
+    })).filter((event) => event.message);
+  }
+
+  async readMacLogRows(stream) {
+    const maxBytes = 8 * 1024 * 1024;
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    let retainedBytes = 0;
+    const rows = [];
+    const appendLine = (line) => {
+      if (!line.trim()) return;
+      const size = Buffer.byteLength(line, 'utf8');
+      if (size > maxBytes) throw new Error('A macOS log event exceeds the collection buffer');
+      const row = JSON.parse(line);
+      rows.push({ row, size });
+      retainedBytes += size;
+      while (rows.length > 500 || retainedBytes > maxBytes) {
+        retainedBytes -= rows.shift().size;
+      }
+    };
+    for await (const chunk of stream) {
+      pending += decoder.write(chunk);
+      let end;
+      while ((end = pending.indexOf('\n')) !== -1) {
+        appendLine(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+      }
+      if (Buffer.byteLength(pending, 'utf8') > maxBytes) {
+        throw new Error('A macOS log event exceeds the collection buffer');
+      }
+    }
+    pending += decoder.end();
+    appendLine(pending);
+    return rows.map(({ row }) => row);
+  }
+
+  normalizeLogSeverity(value) {
+    const severity = String(value).toLowerCase();
+    if (['critical', 'alert', 'emergency', 'fault', '0', '1', '2'].includes(severity)) return 'critical';
+    if (['error', 'err', '3'].includes(severity)) return 'high';
+    if (['warning', 'warn', '4'].includes(severity)) return 'medium';
+    return 'low';
   }
 
   async getSystemInfo() {
@@ -93,6 +333,7 @@ class KomraAgent {
       hostname: os.hostname(),
       ip_address: primaryInterface?.address || 'unknown',
       os_type: await this.getOSType(),
+      platform: this.platform,
       os_version: os.release(),
       architecture: os.arch(),
       cpu_info: os.cpus()[0]?.model || 'unknown',

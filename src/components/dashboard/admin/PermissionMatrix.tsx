@@ -35,6 +35,8 @@ interface RolePermissions {
   };
 }
 
+const SECURITY_SETTINGS_WRITABLE = false;
+
 // Define the default permissions for each role based on the provided data
 const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, Record<string, boolean>> = {
   admin: {
@@ -436,7 +438,7 @@ export default function PermissionMatrix() {
         <div className="flex space-x-2">
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="outline" disabled={loading}>
+              <Button variant="outline" disabled={loading || !SECURITY_SETTINGS_WRITABLE}>
                 <RotateCcw className="h-4 w-4 mr-2" />
                 Reset to Role Defaults
               </Button>
@@ -485,12 +487,18 @@ export default function PermissionMatrix() {
             </AlertDialogContent>
           </AlertDialog>
           
-          <Button onClick={savePermissions} disabled={!hasChanges || saving}>
+          <Button onClick={savePermissions} disabled={!hasChanges || saving || !SECURITY_SETTINGS_WRITABLE}>
             <Save className="h-4 w-4 mr-2" />
             {saving ? 'Saving...' : 'Save Changes'}
           </Button>
         </div>
       </div>
+
+      {!SECURITY_SETTINGS_WRITABLE && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Saving permission changes is temporarily unavailable while organization-scoped administration is secured.
+        </p>
+      )}
 
       {/* Changes Warning */}
       {hasChanges && (
@@ -584,6 +592,7 @@ export default function PermissionMatrix() {
                         </TableCell>
                         <TableCell className="text-center">
                           <Switch
+                            disabled={!SECURITY_SETTINGS_WRITABLE}
                             checked={rolePermissions.admin[permission.id] || false}
                             onCheckedChange={(checked) => 
                               handlePermissionChange('admin', permission.id, checked)
@@ -592,6 +601,7 @@ export default function PermissionMatrix() {
                         </TableCell>
                         <TableCell className="text-center">
                           <Switch
+                            disabled={!SECURITY_SETTINGS_WRITABLE}
                             checked={rolePermissions.analyst[permission.id] || false}
                             onCheckedChange={(checked) => 
                               handlePermissionChange('analyst', permission.id, checked)
@@ -600,6 +610,7 @@ export default function PermissionMatrix() {
                         </TableCell>
                         <TableCell className="text-center">
                           <Switch
+                            disabled={!SECURITY_SETTINGS_WRITABLE}
                             checked={rolePermissions.viewer[permission.id] || false}
                             onCheckedChange={(checked) => 
                               handlePermissionChange('viewer', permission.id, checked)

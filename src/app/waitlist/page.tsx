@@ -87,24 +87,18 @@ export default function PreLaunchPage() {
 
       if (error) {
         console.error("Error adding to waitlist:", error);
-        // Handle duplicate email gracefully
-        if (error.code === "23505") {
-          // Get current position for existing email
-          const { count } = await supabase
-            .from("waitlist")
-            .select("*", { count: "exact", head: true });
-          setWaitlistPosition(count || 1);
-          setIsSubmitted(true);
-        } else {
+        if (error.code !== "23505") {
           setFormErrors({ general: 'An error occurred. Please try again.' });
+          return;
         }
-      } else {
-        // Get the current count to show position
-        const { count } = await supabase
-          .from("waitlist")
-          .select("*", { count: "exact", head: true });
-        setWaitlistPosition(count || 1);
-        setIsSubmitted(true);
+      }
+      setIsSubmitted(true);
+      try {
+        const { data: count, error: countError } = await supabase.rpc("waitlist_count");
+        if (countError) throw countError;
+        setWaitlistPosition(count);
+      } catch (countError) {
+        console.error("Unable to load waitlist position:", countError);
       }
     } catch (error) {
       console.error("Error:", error);
@@ -145,7 +139,7 @@ export default function PreLaunchPage() {
               as we launch.
             </p>
             <Badge className="bg-green-500/20 text-green-400 border-green-500/30">
-              Waitlist Position: #{waitlistPosition || 1}
+              {waitlistPosition === null ? "Waitlist position unavailable" : `Waitlist Position: #${waitlistPosition}`}
             </Badge>
             <div className="mt-6 p-4 bg-slate-700/30 rounded-lg">
               <p className="text-sm text-gray-400">

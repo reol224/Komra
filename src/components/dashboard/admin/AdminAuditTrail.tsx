@@ -41,7 +41,8 @@ import { Separator } from "@/components/ui/separator";
 import { auditLogger, AuditLogEntry } from "@/lib/auditLogger";
 import { getSeverityBadgeClassName, getStatusBadgeClassName } from "@/lib/dashboardBadgeStyles";
 import { useAuth } from "@/contexts/AuthContext";
-import { filterAuditLogsBySourcePreferences, getAuditLogCountsBySource } from "@/lib/logSourceHelpers";
+import { getAuditLogCountsBySource } from "@/lib/logSourceHelpers";
+import EndpointOsLogs from "@/components/dashboard/admin/EndpointOsLogs";
 
 interface AuditLog {
   id: string;
@@ -140,20 +141,7 @@ export default function AdminAuditTrail() {
       });
       if (requestVersion !== loadRequestVersion.current) return;
       
-      const mappedLogs = entries.map(mapAuditLog);
-      
-      // Filter by user's enabled log sources
-      if (user?.id) {
-        const filtered = (await filterAuditLogsBySourcePreferences(
-          mappedLogs,
-          user.id
-        )) as AuditLog[];
-        if (requestVersion !== loadRequestVersion.current) return;
-
-        setAuditLogs(filtered);
-      } else {
-        setAuditLogs(mappedLogs);
-      }
+      setAuditLogs(entries.map(mapAuditLog));
       
       setTotalFetchedRows(entries.length);
       setHasMoreLogs(entries.length === 1000);
@@ -183,18 +171,7 @@ export default function AdminAuditTrail() {
       });
       if (requestVersion !== loadRequestVersion.current) return;
 
-      const mappedLogs = entries.map(mapAuditLog);
-      let pageLogs = mappedLogs;
-
-      if (user?.id) {
-        pageLogs = (await filterAuditLogsBySourcePreferences(
-          mappedLogs,
-          user.id
-        )) as AuditLog[];
-        if (requestVersion !== loadRequestVersion.current) return;
-      }
-
-      setAuditLogs((current) => [...current, ...pageLogs]);
+      setAuditLogs((current) => [...current, ...entries.map(mapAuditLog)]);
       setTotalFetchedRows((prev) => prev + entries.length);
       setHasMoreLogs(entries.length === 1000);
     } catch (error) {
@@ -207,8 +184,8 @@ export default function AdminAuditTrail() {
   };
 
   const sourceTypeCounts = useMemo(
-    () => user?.id ? getAuditLogCountsBySource(auditLogs) : {},
-    [auditLogs, user?.id],
+    () => getAuditLogCountsBySource(auditLogs),
+    [auditLogs],
   );
 
   useEffect(() => {
@@ -393,6 +370,7 @@ export default function AdminAuditTrail() {
       }
     >
       <div className="space-y-6">
+        <EndpointOsLogs />
         {/* Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
@@ -500,7 +478,6 @@ export default function AdminAuditTrail() {
             {loadError}
           </p>
         )}
-
         {/* Summary Stats */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <Card>

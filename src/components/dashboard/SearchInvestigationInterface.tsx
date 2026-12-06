@@ -26,6 +26,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { getSeverityBadgeClassName, getStatusBadgeClassName } from '@/lib/dashboardBadgeStyles';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
 interface SearchFilters {
   dateRange?: { start: string; end: string };
@@ -119,9 +120,9 @@ export default function SearchInvestigationInterface() {
     try {
       setIsLoading(true);
       const [auditRes, investigationRes, complianceRes] = await Promise.all([
-        fetch('/api/search?action=audit&limit=50'),
-        fetch('/api/search?action=investigations&limit=50'),
-        fetch('/api/search?action=compliance&limit=50')
+        authenticatedFetch('/api/search?action=audit&limit=50'),
+        authenticatedFetch('/api/search?action=investigations&limit=50'),
+        authenticatedFetch('/api/search?action=compliance&limit=50')
       ]);
 
       const [auditResult, investigationResult, complianceResult] = await Promise.all([
@@ -146,7 +147,7 @@ export default function SearchInvestigationInterface() {
 
     try {
       setIsLoading(true);
-      const response = await fetch(`/api/search?action=global_search&q=${encodeURIComponent(searchTerm)}&limit=20`);
+      const response = await authenticatedFetch(`/api/search?action=global_search&q=${encodeURIComponent(searchTerm)}&limit=20`);
       const result = await response.json();
 
       if (result.success) {
@@ -163,7 +164,7 @@ export default function SearchInvestigationInterface() {
     try {
       const tags = newInvestigation.tags.split(',').map(t => t.trim()).filter(t => t);
       
-      const response = await fetch('/api/search?action=create_investigation', {
+      const response = await authenticatedFetch('/api/search?action=create_investigation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -190,7 +191,7 @@ export default function SearchInvestigationInterface() {
 
   const exportData = async (dataType: 'audit' | 'investigations' | 'compliance') => {
     try {
-      const response = await fetch(`/api/search?action=export&type=${dataType}`);
+      const response = await authenticatedFetch(`/api/search?action=export&type=${dataType}`);
       const blob = await response.blob();
       
       const url = window.URL.createObjectURL(blob);

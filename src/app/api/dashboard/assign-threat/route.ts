@@ -1,16 +1,8 @@
-import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createOrganizationClient, resolveOrganizationPrincipal } from '@/lib/serverOrganization';
 
-const SESSION_COOKIE = 'komra_demo_session';
 const validPriorities = ['critical', 'high', 'medium', 'low'];
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } },
-);
 
 function responseForDatabaseError(error: { code?: string; message: string }) {
   if (error.code === '42501') {
@@ -55,38 +47,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid assignment request.' }, { status: 400 });
   }
 
-  const authorization = request.headers.get('authorization');
-  const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  let result;
-  if (accessToken) {
-    const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'The sign-in session is invalid or expired.' }, { status: 401 });
-    }
-
-    const supabaseUser = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-        global: { headers: { Authorization: `Bearer ${accessToken}` } },
-      },
-    );
-    result = await supabaseUser.rpc('assign_agent_threat', {
-      p_vulnerability_id: vulnerabilityId,
-      p_cve_identifier: cveId,
-      p_endpoint_id: endpointId,
-      p_assignee_id: assignedTo,
-      p_priority: priority,
-      p_notes: notes,
-    });
-  } else {
-    const appToken = request.cookies.get(SESSION_COOKIE)?.value;
-    if (!appToken) {
+  try {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal) {
       return NextResponse.json({ error: 'Sign in to assign findings.' }, { status: 401 });
     }
-    result = await supabaseAdmin.rpc('assign_agent_threat_with_app_session', {
-      p_token_hash: createHash('sha256').update(appToken).digest('hex'),
+    const result = await createOrganizationClient(request).rpc('assign_agent_threat', {
       p_vulnerability_id: vulnerabilityId,
       p_cve_identifier: cveId,
       p_endpoint_id: endpointId,
@@ -94,8 +60,10 @@ export async function POST(request: NextRequest) {
       p_priority: priority,
       p_notes: notes,
     });
+    if (result.error) return responseForDatabaseError(result.error);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('Unable to authorize finding assignment:', error);
+    return NextResponse.json({ error: 'Unable to assign this finding.' }, { status: 500 });
   }
-
-  if (result.error) return responseForDatabaseError(result.error);
-  return NextResponse.json({ success: true });
 }

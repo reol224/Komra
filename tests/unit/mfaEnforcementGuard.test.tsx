@@ -1,0 +1,82 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  assurance: vi.fn(),
+  factors: vi.fn(),
+  signOut: vi.fn(),
+  completeSignIn: vi.fn(),
+  user: { id: "user-1", role: "admin", authMethod: "supabase" },
+}));
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({ user: mocks.user, signOut: mocks.signOut, completeSignIn: mocks.completeSignIn }),
+}));
+vi.mock("@/lib/supabase", () => ({
+  supabase: { auth: { mfa: { getAuthenticatorAssuranceLevel: mocks.assurance, listFactors: mocks.factors } } },
+}));
+vi.mock("@/components/auth/MFASetup", () => ({
+  MFASetup: ({ factorId, onCancel, onComplete }: { factorId?: string; onCancel: () => void; onComplete: () => void }) => (
+    <div><p>{factorId ? `Challenge ${factorId}` : "Enroll MFA"}</p><button onClick={onCancel}>Cancel MFA</button><button onClick={onComplete}>Finish MFA</button></div>
+  ),
+}));
+
+import { MFAEnforcementGuard } from "@/components/auth/MFAEnforcementGuard";
+
+describe("MFAEnforcementGuard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.user.authMethod = "supabase";
+    mocks.user.role = "admin";
+    mocks.completeSignIn.mockResolvedValue(undefined);
+    mocks.assurance.mockResolvedValue({ data: { currentLevel: "aal1" }, error: null });
+    mocks.factors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });
+  });
+
+  it("does not require MFA for demo sessions", () => {
+    mocks.user.authMethod = "demo";
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(screen.getByText("Dashboard")).toBeInTheDocument();
+    expect(mocks.assurance).not.toHaveBeenCalled();
+  });
+
+  it("requires enrollment for an administrator even if the session claims AAL2 without a factor", async () => {
+    mocks.assurance.mockResolvedValue({ data: { currentLevel: "aal2" }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByText("Enroll MFA")).toBeInTheDocument();
+    expect(screen.queryByText("Dashboard")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel MFA" }));
+    expect(mocks.signOut).toHaveBeenCalledWith({ mfaPending: true });
+  });
+
+  it("requires a challenge for an enrolled factor and only displays the dashboard after AAL2", async () => {
+    const factor = { id: "factor-1", status: "verified", factor_type: "totp" };
+    mocks.factors.mockResolvedValue({ data: { all: [factor], totp: [factor] }, error: null });
+    mocks.assurance.mockResolvedValueOnce({ data: { currentLevel: "aal1" }, error: null })
+      .mockResolvedValue({ data: { currentLevel: "aal2" }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByText("Challenge factor-1")).toBeInTheDocument();
+    expect(mocks.completeSignIn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Finish MFA" }));
+    expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+    expect(mocks.completeSignIn).toHaveBeenCalledOnce();
+  });
+
+  it("fails closed and can retry when MFA status cannot be checked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.assurance.mockResolvedValueOnce({ data: null, error: new Error("Unavailable") })
+      .mockResolvedValue({ data: { currentLevel: "aal1" }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unavailable");
+    expect(screen.queryByText("Dashboard")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Enroll MFA")).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it("allows an unenrolled viewer to defer enrollment", async () => {
+    mocks.user.role = "viewer";
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    fireEvent.click(await screen.findByRole("button", { name: "Remind me later" }));
+    expect(screen.getByText("Dashboard")).toBeInTheDocument();
+  });
+});

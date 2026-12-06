@@ -1,222 +1,50 @@
 # Komra System Data Collection Agent
 
-Cross-platform agent for collecting comprehensive system information from Windows, Linux, and macOS machines.
+The standalone Node.js agent collects endpoint inventory and recent operating-system warning/error events from Windows, Linux, and macOS. It submits data to Komra's authenticated agent ingestion API.
 
-## Quick Start
+## Setup
 
-### 1. Web Interface
-Visit the System Data Collector in your dashboard to collect data from the current machine:
-```
-http://localhost:3000/system-data-collector
-```
+Apply the endpoint log and endpoint log source control migrations before deploying the updated server and agent. If the remote database's migration history has not been reconciled, do not push all historical migrations; apply the required SQL deliberately after reviewing it.
 
-### 2. Command Line Agent
-Run the standalone agent on any machine:
+1. For the legacy owner organization only, configure `KOMRA_AGENT_API_KEY` on the Komra server. For other organizations, sign in as an organization administrator and create a credential through `/api/admin/agent-credentials`. Save the returned key securely; it is shown only once.
+2. Deploy `scripts/komra-agent.js` and `src/lib/logSourceCatalog.json` (keeping their relative paths) to each endpoint with Node.js installed. Update existing agents; older agents do not obey collection settings.
+3. Configure the agent with its organization's credential and the server's ingestion URL:
 
 ```bash
-# Install dependencies (if not using the web interface)
-npm install node-fetch
-
-# Run the agent
-node scripts/komra-agent.js --apiEndpoint http://your-server:3000/api/system-data
+export KOMRA_API_KEY="your-agent-api-key"
+export KOMRA_API_ENDPOINT="https://your-komra-server.com/api/agent/ingest"
+node scripts/komra-agent.js
 ```
 
-## Supported Platforms
+The API endpoint defaults to `http://localhost:3000/api/agent/ingest`. For local development, start Komra first, set the server-side `KOMRA_AGENT_API_KEY` to the same value as `KOMRA_API_KEY`, then run the agent. The agent also reads and writes `~/.komra-agent.json` for persistent configuration.
 
-### Windows
-- **Versions**: Windows 10, Windows 11, Windows Server 2016+
-- **Package Managers**: MSI, Windows Features
-- **Data Sources**: PowerShell, WMI, Registry
-- **Privileges**: Requires PowerShell execution policy allowing scripts
+Run the updated agent once to register and report its OS log status. In Dashboard Settings, enable the desired supported sources for each reporting endpoint; all sources default to disabled. Schedule the agent to run at least daily. The agent fetches its endpoint's settings before collecting OS logs and stops the run if it cannot retrieve them. Changes take effect on the next run; a run already in progress may have read events before a source was disabled. The server stores events only for sources enabled at ingestion time, including events submitted by older agents.
 
-### Linux
-- **Distributions**: RHEL, CentOS, Rocky Linux, Ubuntu, Debian, Fedora
-- **Package Managers**: RPM, DEB, Snap
-- **Data Sources**: systemctl, rpm, dpkg, /proc, /sys
-- **Privileges**: Standard user (some system info may require sudo)
+Collection output does not confirm ingestion; wait for the agent's success message. Each run collects up to 500 events per enabled source from the preceding 24 hours; delayed or missed runs can therefore leave gaps. macOS collection also retains at most 8 MiB of recent raw events. An old agent may still read and transmit disabled-source events even though the server will not store them, so update all deployed agents.
 
-### macOS
-- **Versions**: macOS 10.15+
-- **Package Managers**: Homebrew, App Store, DMG installations
-- **Data Sources**: launchctl, brew, /Applications
-- **Privileges**: Standard user
+## OS event sources
 
-## Data Collected
+| Operating system | Supported sources when enabled                                                | Recommendation                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows          | System and Application event channels; warnings, errors, and critical events | Review the Windows Security channel separately; it is not collected and may require elevated privileges. |
+| Linux            | systemd journal; warning priority and more severe events                     | Review access and privacy requirements for authentication logs; journal warnings may already contain authentication events.            |
+| macOS            | Unified Log; errors and faults                                               | The agent uses the standard `log show` command and reports collection failures in endpoint status.                                     |
 
-### System Information
-- Hostname and IP addresses
-- Operating system type and version
-- CPU architecture and specifications
-- Memory and disk usage
-- Network interfaces
-- Running services/processes
-- Environment detection (prod/staging/dev)
+Log access depends on the account running the agent and the host's OS configuration. The audit trail shows source status, recent host events, and OS-specific recommendations only for endpoints that have reported OS log collection. Settings control collection per endpoint, not Komra application audit events. Legacy audit preferences and custom source labels are retained but no longer used by these controls.
 
-### Software Inventory
-- Installed packages with versions
-- Package managers and sources
-- Installation dates (where available)
-- Vendor/maintainer information
-- Package types (MSI, RPM, DEB, etc.)
+Disabling a source does not delete previously stored events. Host events are deduplicated and expire after 90 days; expired records are pruned when an administrator opens the endpoint log view or settings. On macOS, the collector has no verified stable per-record identifier: distinct events with the same timestamp, type, and message can be merged, so these logs are not an exact event count. The agent limits each source to 500 events per run, caps individual messages at 4,000 characters, and does not separately collect Windows Security or authentication log files. Journal warnings may include authentication events. Use HTTPS for remote ingestion and protect the agent API key like any other credential.
 
-## Installation Methods
+## Other collected data
 
-### Method 1: Web-Based Collection
-1. Access the System Data Collector component
-2. Click "Collect System Data"
-3. Data is automatically stored in your Supabase database
+- Hostname, IP addresses, OS and version, architecture, CPU, memory, and disk metrics
+- Network interfaces and running services
+- Installed package names, versions, package type, vendor, and installation date where available
 
-### Method 2: Standalone Agent
-1. Copy `scripts/komra-agent.js` to target machines
-2. Install Node.js on target machines
-3. Run the agent with your API endpoint
-
-### Method 3: Scheduled Collection
-Set up automated collection using:
-
-**Windows (Task Scheduler):**
-```cmd
-schtasks /create /tn "Komra Agent" /tr "node C:\path\to\komra-agent.js" /sc daily /st 02:00
-```
-
-**Linux/macOS (Cron):**
-```bash
-# Add to crontab
-0 2 * * * /usr/bin/node /path/to/komra-agent.js
-```
-
-## Configuration
-
-### Agent Configuration File
-The agent creates `~/.komra-agent.json` for persistent configuration:
-
-```json
-{
-  "apiEndpoint": "https://your-komra-server.com/api/system-data",
-  "apiKey": "your-api-key-here",
-  "scanInterval": 3600,
-  "enableVulnerabilityScanning": true
-}
-```
-
-### Environment Variables
-```bash
-export KOMRA_API_KEY="your-api-key"
-export KOMRA_API_ENDPOINT="https://your-server.com/api/system-data"
-```
-
-## API Integration
-
-### Collect Data
-```bash
-curl -X POST http://localhost:3000/api/system-data \
-  -H "Content-Type: application/json"
-```
-
-### Retrieve Data
-```bash
-# Get all endpoints
-curl http://localhost:3000/api/system-data
-
-# Get specific hostname
-curl "http://localhost:3000/api/system-data?hostname=server1"
-```
-
-## Platform-Specific Commands
-
-### Windows PowerShell Commands Used
-```powershell
-# Installed programs
-Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*
-
-# Windows features
-Get-WindowsOptionalFeature -Online
-
-# System information
-Get-ComputerInfo
-Get-WmiObject -Class Win32_OperatingSystem
-
-# Services
-Get-Service | Where-Object {$_.Status -eq "Running"}
-```
-
-### Linux Commands Used
-```bash
-# RPM-based systems
-rpm -qa --queryformat '%{NAME}|%{VERSION}|%{VENDOR}|%{INSTALLTIME}\n'
-
-# DEB-based systems
-dpkg-query -W -f='${Package}|${Version}|${Maintainer}\n'
-
-# System information
-uname -a
-cat /etc/os-release
-systemctl list-units --type=service --state=running
-```
-
-### macOS Commands Used
-```bash
-# Homebrew packages
-brew list --versions
-
-# Installed applications
-find /Applications -maxdepth 2 -name "*.app" -type d
-
-# System services
-launchctl list
-```
-
-## Security Considerations
-
-1. **Privileges**: Agent runs with standard user privileges
-2. **Data Transmission**: Uses HTTPS for secure data transfer
-3. **API Authentication**: Supports API key authentication
-4. **Local Storage**: Configuration stored in user home directory
-5. **Logging**: Activity logged to `~/.komra-agent.log`
+The inventory is used by Komra's endpoint and vulnerability views. Agent activity is logged locally to `~/.komra-agent.log`.
 
 ## Troubleshooting
 
-### Common Issues
-
-**Windows PowerShell Execution Policy:**
-```powershell
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-```
-
-**Linux Package Manager Not Found:**
-- Ensure system has either `rpm` or `dpkg` installed
-- Check if running on supported distribution
-
-**macOS Homebrew Not Found:**
-- Install Homebrew: `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-- Or run without Homebrew (will collect App Store apps only)
-
-**Network Connectivity:**
-- Verify API endpoint is accessible
-- Check firewall settings
-- Ensure correct port (default: 3000)
-
-### Debug Mode
-Run with verbose logging:
-```bash
-DEBUG=1 node scripts/komra-agent.js
-```
-
-## Integration with Vulnerability Scanning
-
-The collected data integrates with your vulnerability assessment pipeline:
-
-1. **Package Inventory** → CVE Database Lookup
-2. **Version Information** → Vulnerability Matching
-3. **System Configuration** → Security Baseline Comparison
-4. **Service Discovery** → Attack Surface Analysis
-
-## Next Steps
-
-1. **Deploy agents** to your infrastructure endpoints
-2. **Set up scheduled scans** for continuous monitoring
-3. **Configure vulnerability scanning** against collected data
-4. **Create dashboards** for security oversight
-5. **Set up alerts** for critical vulnerabilities
-
-For advanced configuration and enterprise deployment, see the full documentation.
+- **Unauthorized response:** Confirm `KOMRA_API_KEY` is an active credential for the intended organization. The server's `KOMRA_AGENT_API_KEY` is valid only for the legacy owner organization.
+- **No events reported:** Check the endpoint's OS-specific collection status in the audit trail and verify that `journalctl`, PowerShell event log access, or `/usr/bin/log` is available.
+- **Linux permission status:** Run the agent as an account permitted to read the system journal. Do not grant broader privileges than needed.
+- **Network errors:** Verify the configured `KOMRA_API_ENDPOINT`, TLS certificate, firewall, and server availability.
