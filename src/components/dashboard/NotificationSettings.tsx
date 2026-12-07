@@ -120,7 +120,7 @@ export default function NotificationSettings() {
       } else {
         toast({
           title: "Unable to fully disable notifications",
-          description: "Please sign in and retry, or check your browser notification settings.",
+          description: "Please sign in and retry. If retry is unavailable, contact an administrator.",
           variant: "destructive",
         });
       }

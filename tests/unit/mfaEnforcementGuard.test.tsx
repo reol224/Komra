@@ -108,18 +108,61 @@ describe("MFAEnforcementGuard", () => {
 
   it("rechecks a replacement session for the same account", async () => {
     mocks.user.role = "viewer";
-    let callback!: () => void;
+    let callback!: (event: string, session: { access_token: string } | null) => void;
     mocks.onAuthStateChange.mockImplementation((fn) => {
       callback = fn;
       return { data: { subscription: { unsubscribe: vi.fn() } } };
     });
     mocks.factors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });
-    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    render(<MFAEnforcementGuard><p>Dashboard</p><input aria-label="Task draft" /></MFAEnforcementGuard>);
+    act(() => callback("INITIAL_SESSION", { access_token: "original" }));
     expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Task draft"), { target: { value: "unfinished task" } });
+    const checks = mocks.assurance.mock.calls.length;
+    act(() => callback("SIGNED_IN", { access_token: "original" }));
+    expect(screen.getByLabelText("Task draft")).toHaveValue("unfinished task");
+    await waitFor(() => expect(mocks.assurance).toHaveBeenCalledTimes(checks + 1));
+    expect(screen.getByLabelText("Task draft")).toHaveValue("unfinished task");
     const factor = { id: "replacement", status: "verified", factor_type: "totp" };
     mocks.factors.mockResolvedValue({ data: { all: [factor], totp: [factor] }, error: null });
-    act(() => callback());
+    act(() => callback("SIGNED_IN", { access_token: "replacement" }));
     await waitFor(() => expect(screen.queryByText("Dashboard")).not.toBeInTheDocument());
     expect(await screen.findByText("Challenge replacement")).toBeInTheDocument();
+  });
+
+  it("blocks a replacement session that fails authorization", async () => {
+    mocks.user.role = "viewer";
+    let callback!: (event: string, session: { access_token: string } | null) => void;
+    mocks.onAuthStateChange.mockImplementation((fn) => {
+      callback = fn;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    act(() => callback("INITIAL_SESSION", { access_token: "original" }));
+    expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+    mocks.rpc.mockResolvedValue({ data: null, error: null });
+    act(() => callback("SIGNED_IN", { access_token: "replacement" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("not authorized");
+    expect(screen.queryByText("Dashboard")).not.toBeInTheDocument();
+  });
+
+  it("revalidates an unchanged session without unmounting the dashboard while checking", async () => {
+    mocks.user.role = "viewer";
+    let callback!: (event: string, session: { access_token: string } | null) => void;
+    mocks.onAuthStateChange.mockImplementation((fn) => {
+      callback = fn;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    render(<MFAEnforcementGuard><input aria-label="Task draft" /></MFAEnforcementGuard>);
+    act(() => callback("INITIAL_SESSION", { access_token: "original" }));
+    fireEvent.change(await screen.findByLabelText("Task draft"), { target: { value: "unfinished task" } });
+    let finish!: (value: { data: null; error: null }) => void;
+    mocks.rpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    act(() => callback("SIGNED_IN", { access_token: "original" }));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText("Task draft")).toHaveValue("unfinished task");
+    await act(async () => finish({ data: null, error: null }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("not authorized");
+    expect(screen.queryByLabelText("Task draft")).not.toBeInTheDocument();
   });
 });

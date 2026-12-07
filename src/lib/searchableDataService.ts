@@ -1,5 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+function prefixSearchFilter(columns: string[], input: string): string {
+  const tokens = input.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) throw new Error('Search text must contain a term.');
+  const query = tokens
+    .map((token) => `'${token.replace(/\\/g, '\\\\').replace(/'/g, "''")}':*`)
+    .join(' & ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+  return columns.map((column) => `${column}.fts."${query}"`).join(',');
+}
+
 export interface SearchFilters {
   dateRange?: {
     start: string;
@@ -154,8 +165,7 @@ export class SearchableDataService {
       }
 
       if (filters.textSearch) {
-        const term = filters.textSearch.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        query = query.or(['title', 'description', 'findings'].map((column) => `${column}.plfts."${term}"`).join(','));
+        query = query.or(prefixSearchFilter(['title', 'description', 'findings'], filters.textSearch));
       }
 
       const { data, error, count } = await query
@@ -202,8 +212,7 @@ export class SearchableDataService {
       }
 
       if (filters.textSearch) {
-        const term = filters.textSearch.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        query = query.or(['title', 'description'].map((column) => `${column}.plfts."${term}"`).join(','));
+        query = query.or(prefixSearchFilter(['title', 'description'], filters.textSearch));
       }
 
       const { data, error, count } = await query

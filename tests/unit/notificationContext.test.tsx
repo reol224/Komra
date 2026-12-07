@@ -76,6 +76,32 @@ describe("notification unsubscribe", () => {
     }));
   });
 
+  it.each(["malformed", "full"])("removes the browser subscription when cleanup storage is %s", async (failure) => {
+    localStorage.setItem("user", JSON.stringify({ id: "owner" }));
+    if (failure === "malformed") localStorage.setItem("komra:pending-push-cleanup", "{");
+    else {
+      const setItem = Storage.prototype.setItem;
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+        if (key === "komra:pending-push-cleanup") throw new Error("Storage full");
+        return setItem.call(this, key, value);
+      });
+    }
+    const subscription = { endpoint: "https://push.example.test/device", unsubscribe: vi.fn().mockResolvedValue(true) };
+    vi.stubGlobal("Notification", { permission: "granted" });
+    vi.stubGlobal("navigator", { serviceWorker: { register: vi.fn().mockResolvedValue({
+      pushManager: { getSubscription: vi.fn().mockResolvedValue(subscription) },
+    }) } });
+    mocks.authenticatedFetch.mockRejectedValue(new Error("Session expired"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<NotificationProvider><Probe /></NotificationProvider>);
+    await screen.findByText("Subscribed");
+    fireEvent.click(screen.getByRole("button", { name: "Unsubscribe" }));
+    await screen.findByText("Not subscribed");
+    await waitFor(() => expect(document.body.dataset.unsubscribeResult).toBe("false"));
+    expect(subscription.unsubscribe).toHaveBeenCalledOnce();
+    expect(mocks.authenticatedFetch).toHaveBeenCalled();
+  });
+
   it("ignores subscription completion after a removal event", async () => {
     localStorage.setItem("user", JSON.stringify({ id: "owner" }));
     vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "AQ");

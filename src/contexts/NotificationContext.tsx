@@ -181,12 +181,19 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
 
   const unsubscribe = async (): Promise<boolean> => {
     try {
-      const owner = currentPushOwner();
       const subscription = await serviceWorkerRegistration?.pushManager.getSubscription();
-      if (subscription) {
-        savePendingPushCleanup(owner ?? "unknown", subscription.endpoint);
+      let owner: string | null = null;
+      let cleanupRetained = true;
+      let pending: ReturnType<typeof readPendingPushCleanup> = [];
+      try {
+        owner = currentPushOwner();
+        if (subscription) savePendingPushCleanup(owner ?? "unknown", subscription.endpoint);
+        pending = readPendingPushCleanup().filter((item) => item.owner === owner || item.owner === "unknown");
+      } catch (error) {
+        cleanupRetained = false;
+        console.error('Unable to retain pending notification cleanup:', error);
+        if (subscription) pending = [{ owner: owner ?? "unknown", endpoint: subscription.endpoint }];
       }
-      const pending = readPendingPushCleanup().filter((item) => item.owner === owner || item.owner === "unknown");
       let serverRemoved = true;
       for (const item of pending) {
         try {
@@ -217,7 +224,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
           setIsSubscribed(false);
         }
       }
-      return serverRemoved && browserRemoved && (!!subscription || pending.length > 0);
+      return cleanupRetained && serverRemoved && browserRemoved && (!!subscription || pending.length > 0);
     } catch (error) {
       console.error('Error unsubscribing from push notifications:', error);
       return false;

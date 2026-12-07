@@ -224,6 +224,31 @@ describe('AuthProvider cached user restoration', () => {
     ]);
   });
 
+  it.each(['malformed', 'full'])('disconnects browser notifications even when cleanup storage is %s', async (failure) => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    const subscription = { endpoint: 'https://push.example.test/device', unsubscribe: vi.fn().mockResolvedValue(true) };
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue(subscription) } }),
+    } });
+    mocks.notificationFetch.mockResolvedValue({ ok: false, status: 401 });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<AuthProvider><SignOutProbe /></AuthProvider>);
+    await screen.findByText('analyst@example.com');
+    if (failure === 'malformed') localStorage.setItem('komra:pending-push-cleanup', '{');
+    else {
+      const setItem = Storage.prototype.setItem;
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+        if (key === 'komra:pending-push-cleanup') throw new Error('Storage full');
+        return setItem.call(this, key, value);
+      });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Sign out incomplete' })));
+    expect(subscription.unsubscribe).toHaveBeenCalledOnce();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it('disconnects the shared browser endpoint only after the new account authenticates', async () => {
     localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
     const unsubscribe = vi.fn().mockResolvedValue(true);

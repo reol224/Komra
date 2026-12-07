@@ -25,12 +25,19 @@ export function MFAEnforcementGuard({ children }: { children: React.ReactNode })
   const [retry, setRetry] = useState(0);
   const [sessionRevision, setSessionRevision] = useState(0);
   const revisionRef = useRef(0);
+  const sessionTokenRef = useRef<string | null>(null);
+  const softRevisionRef = useRef(-1);
+  const lastCheckRef = useRef<{ identity: string; retry: number } | null>(null);
   const identity = user ? `${user.authMethod}:${user.id}:${user.role}` : "";
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const token = session?.access_token ?? null;
+      const unchangedSignIn = event === "SIGNED_IN" && token !== null && token === sessionTokenRef.current;
+      sessionTokenRef.current = token;
       revisionRef.current += 1;
-      setState({ kind: "loading" });
+      softRevisionRef.current = unchangedSignIn ? revisionRef.current : -1;
+      if (!unchangedSignIn) setState({ kind: "loading" });
       setSessionRevision(revisionRef.current);
     });
     return () => subscription.unsubscribe();
@@ -42,7 +49,11 @@ export function MFAEnforcementGuard({ children }: { children: React.ReactNode })
     const revision = sessionRevision;
     const pending = getPendingSignIn();
     const isCurrent = () => active && revisionRef.current === revision;
-    setState({ kind: "loading" });
+    const softCheck = softRevisionRef.current === revision &&
+      checkedIdentity === identity && lastCheckRef.current?.identity === identity &&
+      lastCheckRef.current.retry === retry;
+    lastCheckRef.current = { identity, retry };
+    if (!softCheck) setState({ kind: "loading" });
     setCheckedIdentity(identity);
     const check = async () => {
       try {
@@ -79,7 +90,10 @@ export function MFAEnforcementGuard({ children }: { children: React.ReactNode })
         await completeSignIn(pending);
         if (isCurrent()) {
           window.dispatchEvent(new Event("komra:push-cleanup-ready"));
-          setState({ kind: "ready", recommend: verified.length === 0 });
+          setState((previous) => ({
+            kind: "ready",
+            recommend: verified.length === 0 && (softCheck && previous.kind === "ready" ? previous.recommend : true),
+          }));
         }
       } catch (error) {
         console.warn("Unable to check MFA status:", error);

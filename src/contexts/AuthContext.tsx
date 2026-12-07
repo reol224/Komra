@@ -132,9 +132,16 @@ async function clearBrowserPushForAccountSwitch(owner?: string) {
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();
   if (subscription) {
-    if (owner) savePendingPushCleanup(owner, subscription.endpoint);
+    let cleanupError: unknown;
+    try {
+      if (owner) savePendingPushCleanup(owner, subscription.endpoint);
+    } catch (error) {
+      cleanupError = error;
+      console.error("Unable to retain pending notification cleanup:", error);
+    }
     if (!await subscription.unsubscribe()) throw new Error("Unable to disconnect browser notifications before switching accounts.");
     window.dispatchEvent(new Event("komra:push-unsubscribed"));
+    if (cleanupError) throw new Error("Browser notifications were disconnected, but server cleanup could not be retained. Contact an administrator.");
   }
 }
 
@@ -487,7 +494,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.error("Unable to deactivate this browser's push subscription:", error);
         toast({
           title: "Sign out incomplete",
-          description: "Unable to deactivate browser notifications. Retry sign out.",
+          description: error instanceof Error ? error.message : "Unable to deactivate browser notifications. Retry sign out.",
           variant: "destructive",
         });
         return false;
