@@ -23,7 +23,11 @@ vi.mock('@/lib/supabase', () => ({
 }));
 vi.mock('@/lib/auditLogger', () => ({ auditLogger: { log: vi.fn() } }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
-vi.mock('@/lib/authenticatedFetch', () => ({ authenticatedFetch: mocks.notificationFetch }));
+vi.mock('@/lib/authenticatedFetch', () => ({
+  authenticatedFetch: mocks.notificationFetch,
+  isAuthenticationRequiredError: (error: unknown) =>
+    error instanceof Error && error.name === 'AuthSessionMissingError',
+}));
 
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 
@@ -199,6 +203,25 @@ describe('AuthProvider cached user restoration', () => {
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Sign out incomplete' })));
     expect(mocks.signOut).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it('signs out locally and retains notification cleanup after a 401', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 'regular-user', authMethod: 'supabase' }));
+    const subscription = { endpoint: 'https://push.example.test/device', unsubscribe: vi.fn().mockResolvedValue(true) };
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue(subscription) } }),
+    } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+    mocks.notificationFetch.mockResolvedValue({ ok: false, status: 401 });
+    mocks.signOut.mockResolvedValue({ error: null });
+    render(<AuthProvider><SignOutProbe /></AuthProvider>);
+    await screen.findByText('analyst@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await screen.findByText('Signed out');
+    expect(subscription.unsubscribe).toHaveBeenCalledOnce();
+    expect(JSON.parse(localStorage.getItem('komra:pending-push-cleanup')!)).toEqual([
+      { owner: 'supabase:regular-user', endpoint: subscription.endpoint },
+    ]);
   });
 
   it('disconnects the shared browser endpoint only after the new account authenticates', async () => {

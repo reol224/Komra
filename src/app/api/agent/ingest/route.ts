@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { scanEndpointForKnownVulnerabilities } from '@/lib/vulnerabilityDetection';
 import { parseAgentLogCollection } from '@/lib/endpointLogIngestion';
+import { getLogSourceRecommendations } from '@/lib/logSourceRecommendations';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -131,7 +132,7 @@ export async function POST(request: NextRequest) {
 
     const { data: existingEndpoint, error: existingEndpointError } = await supabase
       .from('endpoints')
-      .select('metadata')
+      .select('metadata, os_type')
       .eq('organization_id', organizationId)
       .eq('hostname', agentData.endpoint.hostname)
       .maybeSingle();
@@ -144,6 +145,9 @@ export async function POST(request: NextRequest) {
       !Array.isArray(existingEndpoint.metadata)
       ? existingEndpoint.metadata as Record<string, unknown>
       : {};
+
+    const osFamily = getLogSourceRecommendations(agentData.endpoint.os_type)?.family;
+    const previousFamily = getLogSourceRecommendations(existingEndpoint?.os_type, existingMetadata.platform)?.family;
 
     // Store endpoint data
     const endpointData = {
@@ -159,7 +163,11 @@ export async function POST(request: NextRequest) {
       metadata: {
         ...existingMetadata,
         collection_source: 'agent',
-        platform: agentData.endpoint.platform ?? existingMetadata.platform ?? null,
+        platform: agentData.endpoint.platform ?? (
+          (osFamily ? osFamily === previousFamily : existingEndpoint?.os_type === agentData.endpoint.os_type)
+            ? existingMetadata.platform ?? null
+            : null
+        ),
         architecture: agentData.endpoint.architecture,
         cpu_info: agentData.endpoint.cpu_info,
         memory_total: agentData.endpoint.memory_total,

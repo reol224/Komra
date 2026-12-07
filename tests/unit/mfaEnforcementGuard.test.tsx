@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -6,13 +6,16 @@ const mocks = vi.hoisted(() => ({
   factors: vi.fn(),
   signOut: vi.fn(),
   completeSignIn: vi.fn(),
+  getPendingSignIn: vi.fn(),
+  rpc: vi.fn(),
+  onAuthStateChange: vi.fn(),
   user: { id: "user-1", role: "admin", authMethod: "supabase" },
 }));
 vi.mock("@/contexts/AuthContext", () => ({
-  useAuth: () => ({ user: mocks.user, signOut: mocks.signOut, completeSignIn: mocks.completeSignIn }),
+  useAuth: () => ({ user: mocks.user, signOut: mocks.signOut, getPendingSignIn: mocks.getPendingSignIn, completeSignIn: mocks.completeSignIn }),
 }));
 vi.mock("@/lib/supabase", () => ({
-  supabase: { auth: { mfa: { getAuthenticatorAssuranceLevel: mocks.assurance, listFactors: mocks.factors } } },
+  supabase: { rpc: mocks.rpc, auth: { onAuthStateChange: mocks.onAuthStateChange, mfa: { getAuthenticatorAssuranceLevel: mocks.assurance, listFactors: mocks.factors } } },
 }));
 vi.mock("@/components/auth/MFASetup", () => ({
   MFASetup: ({ factorId, onCancel, onComplete }: { factorId?: string; onCancel: () => void; onComplete: () => void }) => (
@@ -28,6 +31,9 @@ describe("MFAEnforcementGuard", () => {
     mocks.user.authMethod = "supabase";
     mocks.user.role = "admin";
     mocks.completeSignIn.mockResolvedValue(undefined);
+    mocks.getPendingSignIn.mockReturnValue(null);
+    mocks.rpc.mockResolvedValue({ data: "user-1", error: null });
+    mocks.onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
     mocks.assurance.mockResolvedValue({ data: { currentLevel: "aal1" }, error: null });
     mocks.factors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });
   });
@@ -78,5 +84,42 @@ describe("MFAEnforcementGuard", () => {
     render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
     fireEvent.click(await screen.findByRole("button", { name: "Remind me later" }));
     expect(screen.getByText("Dashboard")).toBeInTheDocument();
+  });
+
+  it("allows choosing among verified authenticators", async () => {
+    const factors = [
+      { id: "one", status: "verified", factor_type: "totp", friendly_name: "Phone" },
+      { id: "two", status: "verified", factor_type: "totp", friendly_name: "Tablet" },
+    ];
+    mocks.factors.mockResolvedValue({ data: { all: factors, totp: factors }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    fireEvent.click(await screen.findByRole("button", { name: "Tablet" }));
+    expect(screen.getByText("Challenge two")).toBeInTheDocument();
+  });
+
+  it("does not render a dashboard when the database denies access", async () => {
+    mocks.user.role = "viewer";
+    mocks.rpc.mockResolvedValue({ data: null, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("not authorized");
+    expect(screen.queryByText("Dashboard")).not.toBeInTheDocument();
+    expect(mocks.completeSignIn).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a replacement session for the same account", async () => {
+    mocks.user.role = "viewer";
+    let callback!: () => void;
+    mocks.onAuthStateChange.mockImplementation((fn) => {
+      callback = fn;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    mocks.factors.mockResolvedValue({ data: { all: [], totp: [] }, error: null });
+    render(<MFAEnforcementGuard><p>Dashboard</p></MFAEnforcementGuard>);
+    expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+    const factor = { id: "replacement", status: "verified", factor_type: "totp" };
+    mocks.factors.mockResolvedValue({ data: { all: [factor], totp: [factor] }, error: null });
+    act(() => callback());
+    await waitFor(() => expect(screen.queryByText("Dashboard")).not.toBeInTheDocument());
+    expect(await screen.findByText("Challenge replacement")).toBeInTheDocument();
   });
 });

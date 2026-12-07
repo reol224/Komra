@@ -155,7 +155,7 @@ export class SearchableDataService {
 
       if (filters.textSearch) {
         const term = filters.textSearch.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        query = query.or(['title', 'description', 'findings'].map((column) => `${column}.fts."${term}"`).join(','));
+        query = query.or(['title', 'description', 'findings'].map((column) => `${column}.plfts."${term}"`).join(','));
       }
 
       const { data, error, count } = await query
@@ -203,7 +203,7 @@ export class SearchableDataService {
 
       if (filters.textSearch) {
         const term = filters.textSearch.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        query = query.or(['title', 'description'].map((column) => `${column}.fts."${term}"`).join(','));
+        query = query.or(['title', 'description'].map((column) => `${column}.plfts."${term}"`).join(','));
       }
 
       const { data, error, count } = await query

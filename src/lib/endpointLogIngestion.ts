@@ -116,10 +116,13 @@ export function parseAgentLogCollection(
       return null;
 
     const metadata: AgentLogEvent["metadata"] = {};
+    let recordId: string | number | boolean | undefined;
     for (const [key, item] of Object.entries(
       (event.metadata || {}) as Record<string, unknown>,
     )) {
       if (!/^[a-z][a-z0-9_]{0,39}$/i.test(key)) return null;
+      if (key === "record_id" && (typeof item === "string" || typeof item === "boolean" ||
+        (typeof item === "number" && Number.isFinite(item)))) recordId = item;
       if (typeof item === "string") metadata[key] = item.slice(0, 256);
       else if (typeof item === "number" && Number.isFinite(item))
         metadata[key] = item;
@@ -137,8 +140,8 @@ export function parseAgentLogCollection(
         ? event.occurred_at
         : undefined
     );
-    const identity = metadata.record_id !== undefined
-      ? [event.source, metadata.record_id, preciseTime ?? timestamp]
+    const identity = recordId !== undefined
+      ? [event.source, recordId, preciseTime ?? timestamp]
       : preciseTime !== undefined
         ? [event.source, timestamp, preciseTime, metadata.event_id ?? "", message]
         : [event.source, timestamp, metadata.event_id ?? "", message];

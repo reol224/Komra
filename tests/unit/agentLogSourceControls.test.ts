@@ -28,6 +28,16 @@ describe("agent host log controls", () => {
       .rejects.toThrow("exceeds the collection buffer");
   });
 
+  it("skips macOS completion records without evicting events", async () => {
+    const agent = new KomraAgent({ apiKey: "test" });
+    const rows = Array.from({ length: 500 }, (_, index) => JSON.stringify({ index }));
+    rows.push(JSON.stringify({ eventType: "finished" }));
+    const result = await agent.readMacLogRows(Readable.from([Buffer.from(rows.join("\n"))]));
+    expect(result).toHaveLength(500);
+    expect(result[0].index).toBe(0);
+    expect(result[499].index).toBe(499);
+  });
+
   it("collects only enabled sources for its OS", async () => {
     const agent = new KomraAgent({ apiKey: "test" });
     agent.platform = "win32";

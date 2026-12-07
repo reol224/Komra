@@ -1,6 +1,6 @@
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 BEGIN;
-SELECT extensions.plan(9);
+SELECT extensions.plan(11);
 
 DELETE FROM public.legacy_data_owner;
 INSERT INTO auth.users (id, email, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
@@ -12,6 +12,20 @@ VALUES
 INSERT INTO public.legacy_data_owner (auth_user_id)
 VALUES ('aaaaaaaa-1111-4111-8111-111111111180');
 SELECT public.provision_designated_legacy_owner('aaaaaaaa-1111-4111-8111-111111111180');
+
+INSERT INTO public.endpoints (id, hostname, os_type, environment, organization_id)
+SELECT 'dddddddd-1111-4111-8111-111111111180', 'owner-transfer-test', 'Linux', 'testing', organization_id
+FROM public.legacy_data_organization;
+INSERT INTO public.cves (id, cve_id, severity, organization_id)
+SELECT 'eeeeeeee-1111-4111-8111-111111111180', 'CVE-2099-11180', 'high', organization_id
+FROM public.legacy_data_organization;
+SELECT set_config('request.jwt.claim.role', 'service_role', true);
+INSERT INTO public.triage_actions (id, cve_id, endpoint_id, assigned_to, triaged_by, organization_id)
+SELECT 'ffffffff-1111-4111-8111-111111111180', 'eeeeeeee-1111-4111-8111-111111111180',
+  'dddddddd-1111-4111-8111-111111111180', 'aaaaaaaa-1111-4111-8111-111111111180',
+  'aaaaaaaa-1111-4111-8111-111111111180', organization_id
+FROM public.legacy_data_organization;
+SELECT set_config('request.jwt.claim.role', '', true);
 
 SELECT extensions.lives_ok(
   $$UPDATE public.legacy_data_owner SET auth_user_id = 'aaaaaaaa-2222-4222-8222-222222222280'$$,
@@ -26,6 +40,15 @@ SELECT extensions.ok(
   EXISTS (SELECT 1 FROM public.organization_memberships WHERE auth_user_id = 'aaaaaaaa-2222-4222-8222-222222222280')
   AND (SELECT role = 'admin' FROM public.users WHERE id = 'aaaaaaaa-2222-4222-8222-222222222280'),
   'The replacement has legacy organization access');
+SELECT extensions.ok(
+  (SELECT assigned_to IS NULL AND triaged_by = 'aaaaaaaa-1111-4111-8111-111111111180'
+   FROM public.triage_actions WHERE id = 'ffffffff-1111-4111-8111-111111111180'),
+  'Transfer clears the assignment but preserves historical attribution');
+SELECT set_config('request.jwt.claim.role', 'service_role', true);
+SELECT extensions.lives_ok(
+  $$UPDATE public.triage_actions SET notes = 'updated' WHERE id = 'ffffffff-1111-4111-8111-111111111180'$$,
+  'The transferred triage action remains editable');
+SELECT set_config('request.jwt.claim.role', '', true);
 
 INSERT INTO public.users (id, email, role, organization_id)
 SELECT 'bbbbbbbb-3333-4333-8333-333333333380', 'OWNER-CONFLICT@komra.test', 'viewer', organization_id

@@ -47,6 +47,7 @@ export default function NotificationSettings() {
     isSupported, 
     permission, 
     isSubscribed, 
+    hasPendingCleanup,
     requestPermission, 
     subscribe, 
     unsubscribe,
@@ -236,6 +237,14 @@ export default function NotificationSettings() {
             <div className="flex items-center gap-2 text-sm text-green-600">
               <Shield className="h-4 w-4" />
               Browser subscription available
+            </div>
+          )}
+          {hasPendingCleanup && (
+            <div className="space-y-2 text-sm text-muted-foreground">
+              <p>Server notification removal is pending. Sign in to the same account and retry.</p>
+              <Button variant="outline" size="sm" onClick={handleDisableNotifications} disabled={isLoading}>
+                Retry notification removal
+              </Button>
             </div>
           )}
           {permission === 'granted' && (

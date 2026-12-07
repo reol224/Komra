@@ -7,7 +7,8 @@ import { auditLogger } from "@/lib/auditLogger";
 import { ToastAction } from "@/components/ui/toast";
 import { toast } from "@/components/ui/use-toast";
 import { DEMO_ACCOUNT_EMAILS, DEMO_DATA_ACCESS_AVAILABLE } from "@/lib/demoAccounts";
-import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { authenticatedFetch, isAuthenticationRequiredError } from "@/lib/authenticatedFetch";
+import { savePendingPushCleanup } from "@/lib/pendingPushCleanup";
 
 export type UserRole = "admin" | "analyst" | "viewer";
 
@@ -28,7 +29,8 @@ interface AuthContextType {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: (options?: { mfaPending?: boolean }) => Promise<boolean>;
-  completeSignIn: () => Promise<void>;
+  getPendingSignIn: () => User | null;
+  completeSignIn: (pending: User | null) => Promise<void>;
   hasPermission: (requiredRole: UserRole) => boolean;
   canAccess: (resource: string, action: string) => boolean;
   refreshUser: () => Promise<void>;
@@ -125,11 +127,12 @@ async function getLoginProfile(): Promise<{
   };
 }
 
-async function clearBrowserPushForAccountSwitch() {
+async function clearBrowserPushForAccountSwitch(owner?: string) {
   if (!("serviceWorker" in navigator)) return;
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();
   if (subscription) {
+    if (owner) savePendingPushCleanup(owner, subscription.endpoint);
     if (!await subscription.unsubscribe()) throw new Error("Unable to disconnect browser notifications before switching accounts.");
     window.dispatchEvent(new Event("komra:push-unsubscribed"));
   }
@@ -347,7 +350,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const dbUser = result.user;
 
       try {
-        if (user) await clearBrowserPushForAccountSwitch();
+        if (user) await clearBrowserPushForAccountSwitch(`${user.authMethod}:${user.id}`);
         const { data: { session: previousSession }, error: sessionError } =
           await supabase.auth.getSession();
         if (sessionError) throw sessionError;
@@ -385,6 +388,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         id: dbUser.id,
         email: dbUser.email,
       });
+      window.dispatchEvent(new Event("komra:push-cleanup-ready"));
       return;
     }
 
@@ -401,7 +405,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!result.access_token || !result.refresh_token) {
       throw new Error("Authentication service returned an invalid session.");
     }
-    if (user) await clearBrowserPushForAccountSwitch();
+    if (user) await clearBrowserPushForAccountSwitch(`${user.authMethod}:${user.id}`);
     const { data: authData, error: authError } = await supabase.auth.setSession({
       access_token: result.access_token,
       refresh_token: result.refresh_token,
@@ -455,19 +459,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (user && "serviceWorker" in navigator) {
       try {
         if (options?.mfaPending && user.authMethod === "supabase") {
-          await clearBrowserPushForAccountSwitch();
+          await clearBrowserPushForAccountSwitch(`${user.authMethod}:${user.id}`);
         } else {
           const registration = await navigator.serviceWorker.getRegistration();
           const subscription = await registration?.pushManager.getSubscription();
           if (subscription) {
-            const response = await authenticatedFetch("/api/notifications", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "unsubscribe", subscription }),
-            });
-            if (!response.ok) throw new Error(`Notification deactivation failed (${response.status}).`);
-            const result = await response.json() as { success?: boolean };
-            if (!result.success) throw new Error("Notification deactivation failed.");
+            try {
+              const response = await authenticatedFetch("/api/notifications", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "unsubscribe", subscription }),
+              });
+              if (response.status === 401) {
+                await clearBrowserPushForAccountSwitch(`${user.authMethod}:${user.id}`);
+              } else {
+                if (!response.ok) throw new Error(`Notification deactivation failed (${response.status}).`);
+                const result = await response.json() as { success?: boolean };
+                if (!result.success) throw new Error("Notification deactivation failed.");
+              }
+            } catch (error) {
+              if (!isAuthenticationRequiredError(error)) throw error;
+              await clearBrowserPushForAccountSwitch(`${user.authMethod}:${user.id}`);
+            }
           }
         }
       } catch (error) {
@@ -550,13 +563,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const completeSignIn = async () => {
-    const pending = pendingLoginRef.current;
-    if (!pending) return;
+  const getPendingSignIn = () => pendingLoginRef.current;
+
+  const completeSignIn = async (pending: User | null) => {
+    if (!pending || pendingLoginRef.current !== pending) return;
     pendingLoginRef.current = null;
     sessionStorage.removeItem("pending_login_user");
     await recordSuccessfulLogin();
     logAuthenticationEvent("USER_LOGIN", pending.email, "success", pending);
+    window.dispatchEvent(new Event("komra:push-cleanup-ready"));
   };
 
   const getSessionTimeoutByRole = (role: UserRole): number => {
@@ -589,6 +604,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     signIn,
     signOut,
+    getPendingSignIn,
     completeSignIn,
     hasPermission,
     canAccess,

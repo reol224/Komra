@@ -43,7 +43,10 @@ beforeEach(() => {
     data: { user: { id: "owner", email: "owner@example.test", email_confirmed_at: "2026-01-01T00:00:00Z" } },
     error: null,
   });
-  db.rpc.mockReset().mockResolvedValue({ error: null });
+  db.rpc.mockReset().mockImplementation(async (name: string) => ({
+    data: name === "current_application_user_id" ? "owner" : null,
+    error: null,
+  }));
   db.from.mockReset().mockImplementation((table: string) => {
     const data =
       table === "legacy_data_organization"
@@ -266,7 +269,7 @@ describe("endpoint log source APIs", () => {
       ).status,
     ).toBe(403);
     expect((await updateSource(request("windows-system"))).status).toBe(400);
-    expect(db.rpc).not.toHaveBeenCalled();
+    expect(db.rpc).not.toHaveBeenCalledWith("set_organization_endpoint_log_source", expect.anything());
     expect((await updateSource(request("linux-journal"))).status).toBe(200);
     expect(db.rpc).toHaveBeenCalledWith("set_organization_endpoint_log_source", {
       p_organization_id: "owner-org",
@@ -397,5 +400,31 @@ describe("endpoint log source APIs", () => {
       error: { message: "Database unavailable" },
     });
     expect((await ingest(request())).status).toBe(500);
+  });
+
+  it("clears a stale platform while retaining one that matches the updated OS", async () => {
+    let existing = { os_type: "Windows", metadata: { platform: "win32" } };
+    const writes: Array<{ metadata: { platform: unknown } }> = [];
+    const originalFrom = db.from.getMockImplementation()!;
+    db.from.mockImplementation((table: string) => {
+      if (table !== "endpoints") return originalFrom(table);
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        maybeSingle: async () => ({ data: existing, error: null }),
+        upsert: (data: { metadata: { platform: unknown } }) => { writes.push(data); return builder; },
+        single: async () => ({ data: { id: endpointId, hostname: "host" }, error: null }),
+      };
+      return builder;
+    });
+    const request = () => new NextRequest("http://localhost/api/agent/ingest", {
+      method: "POST",
+      headers: bearer,
+      body: JSON.stringify({ endpoint: { hostname: "host", os_type: "Ubuntu", running_services: [] }, packages: [], last_scan: new Date().toISOString() }),
+    });
+    expect((await ingest(request())).status).toBe(200);
+    existing = { os_type: "Debian", metadata: { platform: "linux" } };
+    expect((await ingest(request())).status).toBe(200);
+    expect(writes.map((row) => row.metadata.platform)).toEqual([null, "linux"]);
   });
 });

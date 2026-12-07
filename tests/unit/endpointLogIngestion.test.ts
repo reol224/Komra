@@ -65,4 +65,13 @@ describe("agent OS log payload validation", () => {
     expect(parseAgentLogCollection(makePayload({ events: [{ ...event, metadata: { record_id: "record-2" } }] }))!.events[0].fingerprint).not.toBe(first);
     expect(parseAgentLogCollection(makePayload({ events: [{ ...event, occurred_at: time.replace("123Z", "124Z") }] }))!.events[0].fingerprint).not.toBe(first);
   });
+
+  it("uses the complete record identifier for fingerprints", () => {
+    const prefix = "x".repeat(256);
+    const event = { ...makePayload().events[0], metadata: { record_id: `${prefix}a` } };
+    const first = parseAgentLogCollection(makePayload({ events: [event] }))!.events[0];
+    const second = parseAgentLogCollection(makePayload({ events: [{ ...event, metadata: { record_id: `${prefix}b` } }] }))!.events[0];
+    expect(first.fingerprint).not.toBe(second.fingerprint);
+    expect(first.metadata.record_id).toBe(prefix);
+  });
 });

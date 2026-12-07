@@ -36,14 +36,18 @@ UPDATE public.triage_actions AS action
 SET assigned_to = CASE WHEN EXISTS (
       SELECT 1 FROM public.reconciled_legacy_user_references AS saved
       WHERE saved.source_table = 'triage_actions' AND saved.source_id = action.id AND saved.source_column = 'assigned_to'
+        AND saved.original_user_id = action.assigned_to
     ) THEN NULL ELSE action.assigned_to END,
     triaged_by = CASE WHEN EXISTS (
       SELECT 1 FROM public.reconciled_legacy_user_references AS saved
       WHERE saved.source_table = 'triage_actions' AND saved.source_id = action.id AND saved.source_column = 'triaged_by'
+        AND saved.original_user_id = action.triaged_by
     ) THEN NULL ELSE action.triaged_by END
 WHERE EXISTS (
   SELECT 1 FROM public.reconciled_legacy_user_references AS saved
   WHERE saved.source_table = 'triage_actions' AND saved.source_id = action.id
+    AND ((saved.source_column = 'assigned_to' AND saved.original_user_id = action.assigned_to)
+      OR (saved.source_column = 'triaged_by' AND saved.original_user_id = action.triaged_by))
 );
 ALTER TABLE public.triage_actions ENABLE TRIGGER guard_agent_triage_action_write;
 
@@ -51,14 +55,18 @@ UPDATE public.remediation_plans AS plan
 SET assigned_to = CASE WHEN EXISTS (
       SELECT 1 FROM public.reconciled_legacy_user_references AS saved
       WHERE saved.source_table = 'remediation_plans' AND saved.source_id = plan.id AND saved.source_column = 'assigned_to'
+        AND saved.original_user_id = plan.assigned_to
     ) THEN NULL ELSE plan.assigned_to END,
     created_by = CASE WHEN EXISTS (
       SELECT 1 FROM public.reconciled_legacy_user_references AS saved
       WHERE saved.source_table = 'remediation_plans' AND saved.source_id = plan.id AND saved.source_column = 'created_by'
+        AND saved.original_user_id = plan.created_by
     ) THEN NULL ELSE plan.created_by END
 WHERE EXISTS (
   SELECT 1 FROM public.reconciled_legacy_user_references AS saved
   WHERE saved.source_table = 'remediation_plans' AND saved.source_id = plan.id
+    AND ((saved.source_column = 'assigned_to' AND saved.original_user_id = plan.assigned_to)
+      OR (saved.source_column = 'created_by' AND saved.original_user_id = plan.created_by))
 );
 
 DO $$

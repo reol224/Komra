@@ -21,11 +21,14 @@ VALUES ('cccccccc-1111-4111-8111-111111111111', 'membership-test@komra.test', no
 INSERT INTO public.organization_memberships (user_id, organization_id, auth_user_id)
 VALUES ('bbbbbbbb-1111-4111-8111-111111111111', 'aaaaaaaa-1111-4111-8111-111111111111', 'cccccccc-1111-4111-8111-111111111111');
 
-SELECT extensions.throws_ok(
-  $$INSERT INTO public.organization_memberships (user_id, organization_id)
-    VALUES ('bbbbbbbb-1111-4111-8111-111111111111', 'aaaaaaaa-1111-4111-8111-111111111111')$$,
-  '23505', NULL,
-  'An application user can belong to only one organization'
+SELECT extensions.ok(
+  EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.organization_memberships'::regclass
+      AND contype IN ('p', 'u')
+      AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+        WHERE attrelid = 'public.organization_memberships'::regclass AND attname = 'user_id')]::smallint[]
+  ), 'An application user can belong to only one organization'
 );
 SELECT extensions.throws_ok(
   $$INSERT INTO public.organization_memberships (user_id, organization_id, auth_user_id)

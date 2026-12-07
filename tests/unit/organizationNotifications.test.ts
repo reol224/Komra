@@ -84,7 +84,7 @@ describe("organization notification authorization", () => {
     const query = {
       update: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
-      then: (resolve: (value: object) => void) => resolve({ error: null }),
+      select: vi.fn().mockResolvedValue({ data: [{ id: "subscription" }], error: null }),
     };
     mocks.from.mockReturnValue(query);
     const response = await POST(request({ action: "unsubscribe", subscription: { endpoint: "endpoint" } }));

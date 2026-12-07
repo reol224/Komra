@@ -128,12 +128,13 @@ async function handleSubscribe(subscription: SubscriptionInput, principal: Organ
 
 async function handleUnsubscribe(endpoint: string, principal: OrganizationPrincipal) {
   try {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("push_subscriptions")
       .update({ is_active: false })
       .eq("organization_id", principal.organizationId)
       .eq("application_user_id", principal.userId)
-      .eq("endpoint", endpoint);
+      .eq("endpoint", endpoint)
+      .select("id");
 
     if (error) {
       throw new Error(`Failed to unsubscribe: ${error.message}`);
@@ -143,6 +144,7 @@ async function handleUnsubscribe(endpoint: string, principal: OrganizationPrinci
 
     return NextResponse.json({
       success: true,
+      matched: data.length > 0,
       message: "Unsubscribed successfully",
     });
   } catch (error) {

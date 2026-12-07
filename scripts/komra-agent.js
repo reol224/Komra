@@ -295,6 +295,7 @@ class KomraAgent {
       const size = Buffer.byteLength(line, 'utf8');
       if (size > maxBytes) throw new Error('A macOS log event exceeds the collection buffer');
       const row = JSON.parse(line);
+      if (row.eventType === 'finished') return;
       rows.push({ row, size });
       retainedBytes += size;
       while (rows.length > 500 || retainedBytes > maxBytes) {

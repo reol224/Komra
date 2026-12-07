@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,12 +30,15 @@ vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 
 function LoginProbe() {
-  const { user, loading, signIn, completeSignIn } = useAuth();
+  const { user, loading, signIn, completeSignIn, getPendingSignIn } = useAuth();
+  const captured = useRef<ReturnType<typeof getPendingSignIn>>(null);
   return (
     <>
       <p>{loading ? 'Loading' : user ? 'Signed in' : 'Signed out'}</p>
       <button onClick={() => void signIn('analyst@example.com', 'password')}>Sign in</button>
-      <button onClick={() => void completeSignIn()}>Complete MFA</button>
+      <button onClick={() => void completeSignIn(getPendingSignIn())}>Complete MFA</button>
+      <button onClick={() => { captured.current = getPendingSignIn(); }}>Capture login</button>
+      <button onClick={() => void completeSignIn(captured.current)}>Complete captured login</button>
     </>
   );
 }
@@ -118,5 +121,20 @@ describe('Supabase login timestamp', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Complete MFA' }));
     await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('record_organization_user_login'));
     expect(sessionStorage.getItem('pending_login_user')).toBeNull();
+  });
+
+  it('does not complete a replacement login with an earlier MFA check', async () => {
+    render(<AuthProvider><LoginProbe /></AuthProvider>);
+    await screen.findByText('Signed out');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByText('Signed in');
+    await userEvent.click(screen.getByRole('button', { name: 'Capture login' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(mocks.setSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole('button', { name: 'Complete captured login' }));
+    expect(mocks.rpc).not.toHaveBeenCalledWith('record_organization_user_login');
+    expect(sessionStorage.getItem('pending_login_user')).toBe('profile-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Complete MFA' }));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('record_organization_user_login'));
   });
 });

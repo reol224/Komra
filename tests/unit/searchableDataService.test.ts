@@ -16,11 +16,11 @@ describe("searchable data service", () => {
       global: { fetch: fetchMock },
     });
     const service = new SearchableDataService(client);
-    await service[method]({ textSearch: "warning" });
+    await service[method]({ textSearch: "service warning" });
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.pathname).toBe(`/rest/v1/${table}`);
     expect(url.searchParams.get("or")).toBe(
-      `(${columns.map((column) => `${column}.fts."warning"`).join(",")})`,
+      `(${columns.map((column) => `${column}.plfts."service warning"`).join(",")})`,
     );
   });
 });
