@@ -132,7 +132,7 @@ export class SessionManagementService {
     try {
       const { data, error } = await supabase
         .from('auth_sessions')
-        .select('*')
+        .select('id, user_id, created_at, last_activity, expires_at, ip_address, user_agent, is_active')
         .eq('user_id', userId)
         .eq('is_active', true)
         .order('last_activity', { ascending: false });

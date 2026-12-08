@@ -249,7 +249,7 @@ export default function SessionManagement() {
             <div>
               <CardTitle className="text-white">Active Sessions</CardTitle>
               <CardDescription className="text-slate-400">
-                Monitor and manage user sessions across the platform
+                View organization sessions. Session termination is temporarily unavailable.
               </CardDescription>
             </div>
             <Button
@@ -288,6 +288,7 @@ export default function SessionManagement() {
                       </div>
                       <Button
                         onClick={() => setUserToForceLogout(firstSession)}
+                        disabled
                         variant="destructive"
                         size="sm"
                       >
@@ -341,6 +342,7 @@ export default function SessionManagement() {
                             <TableCell>
                               <Button
                                 onClick={() => setSessionToTerminate(session)}
+                                disabled
                                 variant="ghost"
                                 size="sm"
                                 className="text-red-400 hover:text-red-300 hover:bg-red-500/10"

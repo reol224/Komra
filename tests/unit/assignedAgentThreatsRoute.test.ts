@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -7,24 +6,20 @@ const {
   mockAdminRpc,
   mockAdminGetUser,
   mockUserRpc,
+  mockResolvePrincipal,
+  mockCreateClient,
 } = vi.hoisted(() => ({
   mockAdminFrom: vi.fn(),
   mockAdminRpc: vi.fn(),
   mockAdminGetUser: vi.fn(),
   mockUserRpc: vi.fn(),
+  mockResolvePrincipal: vi.fn(),
+  mockCreateClient: vi.fn(),
 }));
 
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: (_url: string, _key: string, options?: { global?: { headers?: { Authorization?: string } } }) => {
-    if (options?.global?.headers?.Authorization) {
-      return { rpc: mockUserRpc };
-    }
-    return {
-      from: mockAdminFrom,
-      rpc: mockAdminRpc,
-      auth: { getUser: mockAdminGetUser },
-    };
-  },
+vi.mock('@/lib/serverOrganization', () => ({
+  resolveOrganizationPrincipal: mockResolvePrincipal,
+  createOrganizationClient: mockCreateClient,
 }));
 
 function makeQuery<T extends Record<string, unknown>>(
@@ -66,11 +61,16 @@ describe('assigned agent threats API', () => {
     vi.clearAllMocks();
     mockAdminRpc.mockReturnValue(makeQuery([]));
     mockUserRpc.mockReturnValue(makeQuery([]));
+    mockResolvePrincipal.mockImplementation(async (request: NextRequest) =>
+      request.headers.get('authorization') || request.cookies.get('komra_demo_session')
+        ? { userId: 'user-1', organizationId: 'org-1', role: 'admin', isDemo: true }
+        : null);
+    mockCreateClient.mockReturnValue({ from: mockAdminFrom, rpc: mockUserRpc });
     mockAdminFrom.mockImplementation((table: string) => makeQuery(
       table === 'cves'
-        ? [{ id: 'cve-record-1', cve_id: 'CVE-2025-0001' }]
+        ? [{ id: 'cve-record-1', cve_id: 'CVE-2025-0001', organization_id: 'org-1' }]
         : table === 'endpoints'
-          ? [{ id: 'endpoint-1', hostname: 'assigned-host', environment: 'production' }]
+          ? [{ id: 'endpoint-1', hostname: 'assigned-host', environment: 'production', organization_id: 'org-1' }]
           : table === 'vulnerabilities'
             ? [{
                 id: 'finding-1',
@@ -85,11 +85,12 @@ describe('assigned agent threats API', () => {
                 reference_urls: ['https://osv.dev/vulnerability/OSV-2025-0001'],
                 affected_packages: ['openssl'],
                 source: 'osv',
+                organization_id: 'org-1',
               }]
             : table === 'users'
               ? [
-                  { id: 'analyst-1', email: 'analyst@example.com', full_name: 'Analyst Owner' },
-                  { id: 'admin-1', email: 'admin@example.com', full_name: 'Admin User' },
+                  { id: 'analyst-1', email: 'analyst@example.com', full_name: 'Analyst Owner', organization_id: 'org-1' },
+                  { id: 'admin-1', email: 'admin@example.com', full_name: 'Admin User', organization_id: 'org-1' },
                 ]
               : [],
     ));
@@ -99,7 +100,7 @@ describe('assigned agent threats API', () => {
     });
   });
 
-  it('passes only the hash of the HttpOnly demo session to the database authorization function', async () => {
+  it('uses the organization-scoped database client for a demo session', async () => {
     const request = new NextRequest('http://localhost/api/dashboard/assigned-agent-threats', {
       headers: { Cookie: 'komra_demo_session=opaque-session-secret' },
     });
@@ -108,15 +109,15 @@ describe('assigned agent threats API', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual([]);
-    expect(mockAdminRpc).toHaveBeenCalledWith('get_app_session_agent_threats', {
-      p_token_hash: createHash('sha256').update('opaque-session-secret').digest('hex'),
+    expect(mockCreateClient).toHaveBeenCalledWith(request);
+    expect(mockUserRpc).toHaveBeenCalledWith('get_authorized_agent_threats', {
       p_assignee_id: null,
     }, { count: 'exact' });
     expect(mockAdminFrom).not.toHaveBeenCalled();
   });
 
   it('hydrates authorized assignments with the OSV finding, endpoint, and owner', async () => {
-    mockAdminRpc.mockReturnValue(makeQuery([{
+    mockUserRpc.mockReturnValue(makeQuery([{
       id: 'assignment-1',
       cve_id: 'cve-record-1',
       endpoint_id: 'endpoint-1',
@@ -154,7 +155,7 @@ describe('assigned agent threats API', () => {
   });
 
   it('lets the database reject a non-admin request for another analyst', async () => {
-    mockAdminRpc.mockReturnValue(makeQuery([], {
+    mockUserRpc.mockReturnValue(makeQuery([], {
       code: '42501',
       message: 'Users may only view their own assignments.',
     }));
@@ -166,8 +167,7 @@ describe('assigned agent threats API', () => {
     const response = await GET(request);
 
     expect(response.status).toBe(403);
-    expect(mockAdminRpc).toHaveBeenCalledWith('get_app_session_agent_threats', {
-      p_token_hash: expect.any(String),
+    expect(mockUserRpc).toHaveBeenCalledWith('get_authorized_agent_threats', {
       p_assignee_id: '22222222-2222-4222-8222-222222222222',
     }, { count: 'exact' });
   });
@@ -181,7 +181,7 @@ describe('assigned agent threats API', () => {
     const response = await GET(request);
 
     expect(response.status).toBe(200);
-    expect(mockAdminGetUser).toHaveBeenCalledWith('verified-access-token');
+    expect(mockResolvePrincipal).toHaveBeenCalledWith(request);
     expect(mockUserRpc).toHaveBeenCalledWith('get_authorized_agent_threats', {
       p_assignee_id: null,
     }, { count: 'exact' });

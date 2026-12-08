@@ -1,12 +1,15 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { toast } from '@/components/ui/use-toast';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
+import { currentPushOwner, readPendingPushCleanup, removePendingPushCleanup, savePendingPushCleanup } from '@/lib/pendingPushCleanup';
 
 interface NotificationContextType {
   isSupported: boolean;
   permission: NotificationPermission;
   isSubscribed: boolean;
+  hasPendingCleanup: boolean;
   requestPermission: () => Promise<boolean>;
   subscribe: () => Promise<boolean>;
   unsubscribe: () => Promise<boolean>;
@@ -31,9 +34,29 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   const [isSupported, setIsSupported] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission>('default');
   const [isSubscribed, setIsSubscribed] = useState(false);
+  const [hasPendingCleanup, setHasPendingCleanup] = useState(false);
+  const removalRevision = useRef(0);
+  const activeSubscription = useRef<{ owner: string; endpoint: string } | null>(null);
   const [serviceWorkerRegistration, setServiceWorkerRegistration] = useState<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
+    const handlePushRemoved = () => {
+      removalRevision.current += 1;
+      activeSubscription.current = null;
+      setIsSubscribed(false);
+    };
+    const refreshPending = () => {
+      try {
+        const owner = currentPushOwner();
+        setHasPendingCleanup(!!owner && readPendingPushCleanup().some((item) => item.owner === owner || item.owner === "unknown"));
+      } catch (error) {
+        console.error('Unable to read pending notification cleanup:', error);
+      }
+    };
+    window.addEventListener('komra:push-unsubscribed', handlePushRemoved);
+    window.addEventListener('komra:push-cleanup-changed', refreshPending);
+    window.addEventListener('komra:push-cleanup-ready', refreshPending);
+    refreshPending();
     // Check if notifications are supported
     if ('Notification' in window && 'serviceWorker' in navigator) {
       setIsSupported(true);
@@ -42,16 +65,22 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
       // Register service worker
       registerServiceWorker();
     }
+    return () => {
+      window.removeEventListener('komra:push-unsubscribed', handlePushRemoved);
+      window.removeEventListener('komra:push-cleanup-changed', refreshPending);
+      window.removeEventListener('komra:push-cleanup-ready', refreshPending);
+    };
   }, []);
 
   const registerServiceWorker = async () => {
+    const revision = removalRevision.current;
     try {
       const registration = await navigator.serviceWorker.register('/sw.js');
       setServiceWorkerRegistration(registration);
       
       // Check if already subscribed
       const subscription = await registration.pushManager.getSubscription();
-      setIsSubscribed(!!subscription);
+      if (revision === removalRevision.current) setIsSubscribed(!!subscription);
       
       console.log('Service Worker registered successfully');
     } catch (error) {
@@ -87,7 +116,8 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   };
 
   const subscribe = async (): Promise<boolean> => {
-    if (!serviceWorkerRegistration || permission !== 'granted') return false;
+    if (!serviceWorkerRegistration || Notification.permission !== 'granted') return false;
+    const revision = removalRevision.current;
     
     try {
       // Get VAPID public key from environment
@@ -97,16 +127,16 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
         throw new Error('VAPID public key not configured');
       }
       
-      const subscription = await serviceWorkerRegistration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource
-      });
-      
-      // Send subscription to server
-      console.log('Push subscription:', subscription);
+      const owner = currentPushOwner();
+      if (!owner) throw new Error('Sign in to enable notifications.');
+      const subscription = await serviceWorkerRegistration.pushManager.getSubscription()
+        || await serviceWorkerRegistration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource
+        });
       
       // Save subscription to database
-      const response = await fetch('/api/notifications', {
+      const response = await authenticatedFetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -121,6 +151,15 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
         throw new Error(result.error || 'Failed to save subscription');
       }
       
+      if (revision !== removalRevision.current) {
+        if (activeSubscription.current?.owner !== owner || activeSubscription.current.endpoint !== subscription.endpoint) {
+          savePendingPushCleanup(owner, subscription.endpoint);
+        }
+        return false;
+      }
+      activeSubscription.current = { owner, endpoint: subscription.endpoint };
+      removePendingPushCleanup(owner, subscription.endpoint);
+      removePendingPushCleanup("unknown", subscription.endpoint);
       setIsSubscribed(true);
       
       toast({
@@ -141,39 +180,51 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
   };
 
   const unsubscribe = async (): Promise<boolean> => {
-    if (!serviceWorkerRegistration) return false;
-    
     try {
-      const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
-      if (subscription) {
-        // Unsubscribe from database first
-        const response = await fetch('/api/notifications', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'unsubscribe',
-            subscription: subscription
-          })
-        });
-        
-        const result = await response.json();
-        
-        if (!result.success) {
-          console.warn('Failed to remove subscription from database:', result.error);
-        }
-        
-        // Then unsubscribe from browser
-        await subscription.unsubscribe();
-        setIsSubscribed(false);
-        
-        toast({
-          title: "Notifications Disabled",
-          description: "You'll no longer receive push notifications.",
-        });
-        
-        return true;
+      const subscription = await serviceWorkerRegistration?.pushManager.getSubscription();
+      let owner: string | null = null;
+      let cleanupRetained = true;
+      let pending: ReturnType<typeof readPendingPushCleanup> = [];
+      try {
+        owner = currentPushOwner();
+        if (subscription) savePendingPushCleanup(owner ?? "unknown", subscription.endpoint);
+        pending = readPendingPushCleanup().filter((item) => item.owner === owner || item.owner === "unknown");
+      } catch (error) {
+        cleanupRetained = false;
+        console.error('Unable to retain pending notification cleanup:', error);
+        if (subscription) pending = [{ owner: owner ?? "unknown", endpoint: subscription.endpoint }];
       }
-      return false;
+      let serverRemoved = true;
+      for (const item of pending) {
+        try {
+          if (!owner) throw new Error('Sign in to remove the notification subscription.');
+          const response = await authenticatedFetch('/api/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'unsubscribe', subscription: { endpoint: item.endpoint } })
+          });
+          const result = await response.json();
+          if (!response.ok || !result.success || (item.owner === "unknown" && result.matched !== true)) {
+            serverRemoved = false;
+            console.warn('Failed to remove subscription from database:', result.error);
+          } else {
+            removePendingPushCleanup(item.owner, item.endpoint);
+          }
+        } catch (error) {
+          serverRemoved = false;
+          console.error('Error removing subscription from database:', error);
+        }
+      }
+      let browserRemoved = true;
+      if (subscription) {
+        browserRemoved = await subscription.unsubscribe();
+        if (browserRemoved) {
+          removalRevision.current += 1;
+          activeSubscription.current = null;
+          setIsSubscribed(false);
+        }
+      }
+      return cleanupRetained && serverRemoved && browserRemoved && (!!subscription || pending.length > 0);
     } catch (error) {
       console.error('Error unsubscribing from push notifications:', error);
       return false;
@@ -182,7 +233,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
 
   const sendTestNotification = async () => {
     try {
-      const response = await fetch('/api/notifications', {
+      const response = await authenticatedFetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -220,6 +271,7 @@ export const NotificationProvider = ({ children }: NotificationProviderProps) =>
     isSupported,
     permission,
     isSubscribed,
+    hasPendingCleanup,
     requestPermission,
     subscribe,
     unsubscribe,

@@ -1,13 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import DashboardDataService from '../../../lib/dashboardDataService';
+import { createOrganizationClient, resolveOrganizationPrincipal } from '@/lib/serverOrganization';
 
 export async function GET(request: NextRequest) {
   try {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal) {
+      return NextResponse.json({ success: false, error: 'Sign in to view dashboard data.' }, { status: 401 });
+    }
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');
     const endpointId = searchParams.get('endpointId');
 
-    const dashboardService = new DashboardDataService();
+    const dashboardService = new DashboardDataService(createOrganizationClient(request));
 
     switch (type) {
       case 'endpoints':
@@ -68,8 +73,12 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal) {
+      return NextResponse.json({ success: false, error: 'Sign in to update dashboard data.' }, { status: 401 });
+    }
     const { action, endpointId, status } = await request.json();
-    const dashboardService = new DashboardDataService();
+    const dashboardService = new DashboardDataService(createOrganizationClient(request));
 
     switch (action) {
       case 'trigger-vulnerability-assessment':

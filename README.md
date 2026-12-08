@@ -52,7 +52,10 @@ SUPABASE_PROJECT_ID=your_project_id
 
 ### 4. Set Up Database
 
-Run the Supabase migrations to create the required database schema:
+Run the Supabase migrations to create the required database schema on a new,
+empty database. For an existing database, first back it up and reconcile its
+schema and migration history: older migrations contain demo data and password
+updates and must not be blindly replayed against existing accounts.
 
 ```bash
 # Ensure you have Supabase CLI installed
@@ -64,6 +67,25 @@ supabase link --project-ref your_project_ref
 # Run migrations
 supabase db push
 ```
+
+The existing `KOMRA_AGENT_API_KEY` is bound to the legacy organization after
+the isolation migration. Organization administrators can create and revoke
+separate agent credentials through `/api/admin/agent-credentials`; a new key
+is returned only once. Existing push subscriptions are deactivated during the
+migration and must be subscribed again. The push-ownership migration deactivates
+any remaining duplicate active endpoints. Deploy it together with the matching
+application, then use **Re-enable for this account** in notification settings
+after signing in. User and session management remain
+read-only until secure organization-scoped mutation workflows are implemented;
+the legacy session-management list does not track new sign-ins.
+
+Password sign-in uses the application server so rejected credentials can be
+audited. The server attributes a failure only when it can resolve a unique
+organization; the attempted email remains an unverified claim. Other failures
+are stored in the operator-only `operator_authentication_failures` table.
+Deploy the failed-sign-in migration with the corresponding application code.
+Supabase Auth's upstream rate limits apply to these server-originated requests;
+configure appropriate application and proxy rate limits before public use.
 
 ### 5. Run Development Server
 

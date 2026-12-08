@@ -1,4 +1,15 @@
-import { supabase } from './supabase';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+function prefixSearchFilter(columns: string[], input: string): string {
+  const tokens = input.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) throw new Error('Search text must contain a term.');
+  const query = tokens
+    .map((token) => `'${token.replace(/\\/g, '\\\\').replace(/'/g, "''")}':*`)
+    .join(' & ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+  return columns.map((column) => `${column}.fts."${query}"`).join(',');
+}
 
 export interface SearchFilters {
   dateRange?: {
@@ -71,14 +82,15 @@ export interface ComplianceReport {
 }
 
 export class SearchableDataService {
-  
+  constructor(private readonly client: SupabaseClient) {}
+
   // Search audit trail with advanced filters
   async searchAuditTrail(filters: SearchFilters = {}, limit: number = 100, offset: number = 0): Promise<{
     data: AuditTrailEntry[];
     total: number;
   }> {
     try {
-      let query = supabase
+      let query = this.client
         .from('audit_trail')
         .select('*', { count: 'exact' });
 
@@ -119,7 +131,7 @@ export class SearchableDataService {
       };
     } catch (error) {
       console.error('Error searching audit trail:', error);
-      return { data: [], total: 0 };
+      throw error;
     }
   }
 
@@ -129,7 +141,7 @@ export class SearchableDataService {
     total: number;
   }> {
     try {
-      let query = supabase
+      let query = this.client
         .from('investigation_logs')
         .select('*', { count: 'exact' });
 
@@ -153,7 +165,7 @@ export class SearchableDataService {
       }
 
       if (filters.textSearch) {
-        query = query.textSearch('title,description,findings', filters.textSearch);
+        query = query.or(prefixSearchFilter(['title', 'description', 'findings'], filters.textSearch));
       }
 
       const { data, error, count } = await query
@@ -170,7 +182,7 @@ export class SearchableDataService {
       };
     } catch (error) {
       console.error('Error searching investigations:', error);
-      return { data: [], total: 0 };
+      throw error;
     }
   }
 
@@ -180,7 +192,7 @@ export class SearchableDataService {
     total: number;
   }> {
     try {
-      let query = supabase
+      let query = this.client
         .from('compliance_reports')
         .select('*', { count: 'exact' });
 
@@ -200,7 +212,7 @@ export class SearchableDataService {
       }
 
       if (filters.textSearch) {
-        query = query.textSearch('title,description', filters.textSearch);
+        query = query.or(prefixSearchFilter(['title', 'description'], filters.textSearch));
       }
 
       const { data, error, count } = await query
@@ -217,7 +229,7 @@ export class SearchableDataService {
       };
     } catch (error) {
       console.error('Error searching compliance reports:', error);
-      return { data: [], total: 0 };
+      throw error;
     }
   }
 
@@ -265,7 +277,7 @@ export class SearchableDataService {
 
   // Create audit trail entry
   async createAuditEntry(entry: Omit<AuditTrailEntry, 'id' | 'timestamp'>): Promise<string> {
-    const { data, error } = await supabase
+    const { data, error } = await this.client
       .from('audit_trail')
       .insert(entry)
       .select()
@@ -280,7 +292,7 @@ export class SearchableDataService {
 
   // Create investigation log
   async createInvestigation(investigation: Omit<InvestigationLog, 'id' | 'created_at' | 'updated_at'>): Promise<string> {
-    const { data, error } = await supabase
+    const { data, error } = await this.client
       .from('investigation_logs')
       .insert(investigation)
       .select()
@@ -295,19 +307,22 @@ export class SearchableDataService {
 
   // Update investigation
   async updateInvestigation(id: string, updates: Partial<InvestigationLog>): Promise<void> {
-    const { error } = await supabase
+    const { data, error } = await this.client
       .from('investigation_logs')
       .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', id);
+      .eq('id', id)
+      .select('id')
+      .maybeSingle();
 
     if (error) {
       throw new Error(`Failed to update investigation: ${error.message}`);
     }
+    if (!data) throw new Error('Investigation not found or not authorized');
   }
 
   // Create compliance report
   async createComplianceReport(report: Omit<ComplianceReport, 'id' | 'created_at' | 'updated_at'>): Promise<string> {
-    const { data, error } = await supabase
+    const { data, error } = await this.client
       .from('compliance_reports')
       .insert(report)
       .select()
@@ -331,14 +346,17 @@ export class SearchableDataService {
   }> {
     try {
       const [auditCount, investigationCount, complianceCount, criticalCount, openCount, publishedCount] = await Promise.all([
-        supabase.from('audit_trail').select('*', { count: 'exact', head: true }),
-        supabase.from('investigation_logs').select('*', { count: 'exact', head: true }),
-        supabase.from('compliance_reports').select('*', { count: 'exact', head: true }),
-        supabase.from('audit_trail').select('*', { count: 'exact', head: true }).eq('severity', 'critical'),
-        supabase.from('investigation_logs').select('*', { count: 'exact', head: true }).eq('status', 'open'),
-        supabase.from('compliance_reports').select('*', { count: 'exact', head: true }).eq('status', 'published')
+        this.client.from('audit_trail').select('*', { count: 'exact', head: true }),
+        this.client.from('investigation_logs').select('*', { count: 'exact', head: true }),
+        this.client.from('compliance_reports').select('*', { count: 'exact', head: true }),
+        this.client.from('audit_trail').select('*', { count: 'exact', head: true }).eq('severity', 'critical'),
+        this.client.from('investigation_logs').select('*', { count: 'exact', head: true }).eq('status', 'open'),
+        this.client.from('compliance_reports').select('*', { count: 'exact', head: true }).eq('status', 'published')
       ]);
 
+      const failure = [auditCount, investigationCount, complianceCount, criticalCount, openCount, publishedCount]
+        .find((result) => result.error)?.error;
+      if (failure) throw failure;
       return {
         auditEntries: auditCount.count || 0,
         investigations: investigationCount.count || 0,
@@ -349,14 +367,7 @@ export class SearchableDataService {
       };
     } catch (error) {
       console.error('Error getting search statistics:', error);
-      return {
-        auditEntries: 0,
-        investigations: 0,
-        complianceReports: 0,
-        criticalEvents: 0,
-        openInvestigations: 0,
-        publishedReports: 0
-      };
+      throw error;
     }
   }
 
@@ -383,7 +394,7 @@ export class SearchableDataService {
       return data;
     } catch (error) {
       console.error(`Error exporting ${dataType} data:`, error);
-      return [];
+      throw error;
     }
   }
 
@@ -395,11 +406,14 @@ export class SearchableDataService {
   }> {
     try {
       const [endpoints, vulnerabilities, packages] = await Promise.all([
-        endpointIds.length > 0 ? supabase.from('endpoints').select('*').in('id', endpointIds) : { data: [] },
-        vulnerabilityIds.length > 0 ? supabase.from('vulnerabilities').select('*').in('id', vulnerabilityIds) : { data: [] },
-        endpointIds.length > 0 ? supabase.from('packages').select('*, endpoint_packages!inner(endpoint_id)').in('endpoint_packages.endpoint_id', endpointIds) : { data: [] }
+        endpointIds.length > 0 ? this.client.from('endpoints').select('*').in('id', endpointIds) : { data: [] },
+        vulnerabilityIds.length > 0 ? this.client.from('vulnerabilities').select('*').in('id', vulnerabilityIds) : { data: [] },
+        endpointIds.length > 0 ? this.client.from('packages').select('*, endpoint_packages!inner(endpoint_id)').in('endpoint_packages.endpoint_id', endpointIds) : { data: [] }
       ]);
 
+      for (const result of [endpoints, vulnerabilities, packages]) {
+        if ('error' in result && result.error) throw result.error;
+      }
       return {
         endpoints: endpoints.data || [],
         vulnerabilities: vulnerabilities.data || [],
@@ -407,11 +421,7 @@ export class SearchableDataService {
       };
     } catch (error) {
       console.error('Error getting related data:', error);
-      return {
-        endpoints: [],
-        vulnerabilities: [],
-        packages: []
-      };
+      throw error;
     }
   }
 }

@@ -78,7 +78,7 @@ export function UserProfile() {
 
         <div className="pt-4 border-t">
           <Button
-            onClick={signOut}
+            onClick={() => void signOut()}
             variant="outline"
             className="w-full"
           >

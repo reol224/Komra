@@ -15,15 +15,15 @@ global.ResizeObserver = vi.fn().mockImplementation(() => ({
 
 // Create mock functions at module level
 const mockInsert = vi.fn();
-const mockSelectCount = vi.fn();
+const mockWaitlistCount = vi.fn();
 
 // Mock Supabase
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => ({
     from: vi.fn(() => ({
       insert: mockInsert,
-      select: vi.fn(() => mockSelectCount),
     })),
+    rpc: (...args: unknown[]) => mockWaitlistCount(...args),
   })),
 }));
 
@@ -76,7 +76,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockInsert.mockResolvedValue({ error: null });
-    mockSelectCount.mockResolvedValue({ count: 42 });
+    mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
     testLogger.info("Test environment reset");
   });
 
@@ -468,7 +468,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Successful form submission");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);
@@ -488,7 +488,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Supabase insert called with correct data");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user, {
@@ -512,7 +512,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Waitlist position display");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);
@@ -534,7 +534,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       mockInsert.mockResolvedValue({
         error: { code: "23505", message: "Duplicate" },
       });
-      mockSelectCount.mockResolvedValue({ count: 10 });
+      mockWaitlistCount.mockResolvedValue({ data: 10, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user, { email: "existing@example.com" });
@@ -551,6 +551,21 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       );
       testLogger.pass("Duplicate email handling");
     });
+
+    it.each([null, { code: "23505", message: "Duplicate" }])(
+      "confirms registration when the count fails (insert error: %s)",
+      async (insertError) => {
+        const user = userEvent.setup();
+        mockInsert.mockResolvedValue({ error: insertError });
+        mockWaitlistCount.mockResolvedValue({ data: null, error: { message: "unavailable" } });
+        render(<PreLaunchPage />);
+        await fillRequiredFields(user);
+        await user.click(screen.getByRole("button", { name: /join the waitlist/i }));
+        expect(await screen.findByText("You're on the list!")).toBeInTheDocument();
+        await waitFor(() => expect(mockWaitlistCount).toHaveBeenCalled());
+        expect(screen.getByText("Waitlist position unavailable")).toBeInTheDocument();
+      },
+    );
 
     it("should show error message on submission failure", async () => {
       testLogger.test("Error message on submission failure");
@@ -612,7 +627,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Success message display");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);
@@ -634,7 +649,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Waitlist position badge");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);
@@ -655,7 +670,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Form hidden after success");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);
@@ -690,7 +705,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Special characters in name fields");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user, {
@@ -713,7 +728,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Special characters in email");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user, { email: "user+test@example.com" });
@@ -990,7 +1005,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Submit with only required fields");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);
@@ -1010,7 +1025,7 @@ describe("Waitlist Page - Comprehensive Test Suite", () => {
       testLogger.test("Submit with all fields filled");
       const user = userEvent.setup();
       mockInsert.mockResolvedValue({ error: null });
-      mockSelectCount.mockResolvedValue({ count: 42 });
+      mockWaitlistCount.mockResolvedValue({ data: 42, error: null });
       render(<PreLaunchPage />);
 
       await fillRequiredFields(user);

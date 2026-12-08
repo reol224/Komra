@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
+import { resolveOrganizationPrincipal, supabaseAdmin as supabase, type OrganizationPrincipal } from '@/lib/serverOrganization';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!
-);
+type SubscriptionInput = {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  userAgent?: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 // Configure web-push with VAPID keys only if they exist
 if (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
@@ -18,29 +23,62 @@ if (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
 
 export async function POST(request: NextRequest) {
   try {
-    // Check if VAPID keys are configured
-    if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
-      return NextResponse.json({
-        success: false,
-        error: 'Push notifications not configured. VAPID keys missing.'
-      }, { status: 503 });
+    const principal = await resolveOrganizationPrincipal(request);
+    if (!principal) {
+      return NextResponse.json({ success: false, error: 'Sign in to manage notifications.' }, { status: 401 });
     }
-
-    const body = await request.json();
+    const body: unknown = await request.json();
+    if (!isRecord(body)) {
+      return NextResponse.json({ success: false, error: 'Invalid request.' }, { status: 400 });
+    }
     const { action, subscription, notification } = body;
 
     switch (action) {
       case 'subscribe':
-        return await handleSubscribe(subscription);
+        if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+          return NextResponse.json({ success: false, error: 'Push notifications not configured. VAPID keys missing.' }, { status: 503 });
+        }
+        if (!isRecord(subscription) || typeof subscription.endpoint !== 'string'
+          || !isRecord(subscription.keys) || typeof subscription.keys.p256dh !== 'string'
+          || typeof subscription.keys.auth !== 'string'
+          || (subscription.userAgent !== undefined && typeof subscription.userAgent !== 'string')) {
+          return NextResponse.json({ success: false, error: 'Invalid subscription.' }, { status: 400 });
+        }
+        return await handleSubscribe({
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+          userAgent: subscription.userAgent,
+        }, principal);
       
       case 'unsubscribe':
-        return await handleUnsubscribe(subscription);
+        if (!isRecord(subscription) || typeof subscription.endpoint !== 'string') {
+          return NextResponse.json({ success: false, error: 'Invalid subscription.' }, { status: 400 });
+        }
+        return await handleUnsubscribe(subscription.endpoint, principal);
       
       case 'send':
-        return await handleSendNotification(notification);
+        if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+          return NextResponse.json({ success: false, error: 'Push notifications not configured. VAPID keys missing.' }, { status: 503 });
+        }
+        if (principal.role !== 'admin') {
+          return NextResponse.json({ success: false, error: 'Administrator access is required.' }, { status: 403 });
+        }
+        if (!isRecord(notification)) {
+          return NextResponse.json({ success: false, error: 'Invalid notification.' }, { status: 400 });
+        }
+        return await handleSendNotification(notification, principal.organizationId);
       
       case 'trigger-security':
-        return await handleSecurityNotification(notification);
+        if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+          return NextResponse.json({ success: false, error: 'Push notifications not configured. VAPID keys missing.' }, { status: 503 });
+        }
+        if (principal.role !== 'admin') {
+          return NextResponse.json({ success: false, error: 'Administrator access is required.' }, { status: 403 });
+        }
+        if (!isRecord(notification) || typeof notification.type !== 'string' || !isRecord(notification.details)) {
+          return NextResponse.json({ success: false, error: 'Invalid notification.' }, { status: 400 });
+        }
+        return await handleSecurityNotification(notification.type, notification.details, principal.organizationId);
       
       default:
         return NextResponse.json({
@@ -57,33 +95,27 @@ export async function POST(request: NextRequest) {
   }
 }
 
-async function handleSubscribe(subscription: any) {
+async function handleSubscribe(subscription: SubscriptionInput, principal: OrganizationPrincipal) {
   try {
-    // Store subscription in database
-    const { data, error } = await supabase
-      .from('push_subscriptions')
-      .upsert({
-        endpoint: subscription.endpoint,
-        p256dh_key: subscription.keys.p256dh,
-        auth_key: subscription.keys.auth,
-        user_agent: subscription.userAgent || 'unknown',
-        is_active: true
-      }, {
-        onConflict: 'endpoint'
-      })
-      .select()
-      .single();
+    const { data, error } = await supabase.rpc('activate_organization_push_subscription', {
+      p_organization_id: principal.organizationId,
+      p_user_id: principal.userId,
+      p_endpoint: subscription.endpoint,
+      p_p256dh_key: subscription.keys.p256dh,
+      p_auth_key: subscription.keys.auth,
+      p_user_agent: subscription.userAgent || 'unknown',
+    });
 
     if (error) {
       throw new Error(`Failed to save subscription: ${error.message}`);
     }
 
-    console.log('✅ Push subscription saved:', data.id);
+    if (typeof data !== 'string') throw new Error('Failed to save subscription: missing subscription ID');
 
     return NextResponse.json({
       success: true,
       message: 'Subscription saved successfully',
-      subscriptionId: data.id
+      subscriptionId: data
     });
   } catch (error) {
     console.error('Error saving subscription:', error);
@@ -94,21 +126,25 @@ async function handleSubscribe(subscription: any) {
   }
 }
 
-async function handleUnsubscribe(subscription: any) {
+async function handleUnsubscribe(endpoint: string, principal: OrganizationPrincipal) {
   try {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("push_subscriptions")
       .update({ is_active: false })
-      .eq("endpoint", subscription.endpoint);
+      .eq("organization_id", principal.organizationId)
+      .eq("application_user_id", principal.userId)
+      .eq("endpoint", endpoint)
+      .select("id");
 
     if (error) {
       throw new Error(`Failed to unsubscribe: ${error.message}`);
     }
 
-    console.log("✅ Unsubscribed:", subscription.endpoint);
+    console.log("✅ Unsubscribed from push notifications");
 
     return NextResponse.json({
       success: true,
+      matched: data.length > 0,
       message: "Unsubscribed successfully",
     });
   } catch (error) {
@@ -123,12 +159,13 @@ async function handleUnsubscribe(subscription: any) {
   }
 }
 
-async function handleSendNotification(notification: any) {
+async function handleSendNotification(notification: Record<string, unknown>, organizationId: string) {
   try {
     // Get all active subscriptions
     const { data: subscriptions, error } = await supabase
       .from('push_subscriptions')
       .select('*')
+      .eq('organization_id', organizationId)
       .eq('is_active', true);
 
     if (error) {
@@ -178,11 +215,12 @@ async function handleSendNotification(notification: any) {
         
         // If subscription is invalid, mark as inactive
         if (error.statusCode === 410 || error.statusCode === 404) {
-          await supabase
+          const { error: deactivateError } = await supabase
             .from('push_subscriptions')
             .update({ is_active: false })
-            .eq('endpoint', sub.endpoint);
-          console.log(`🗑️  Removed invalid subscription: ${sub.endpoint.substring(0, 50)}`);
+            .eq('organization_id', organizationId)
+            .eq('id', sub.id);
+          if (deactivateError) console.error('Unable to deactivate invalid subscription:', deactivateError);
         }
       }
     });
@@ -209,8 +247,7 @@ async function handleSendNotification(notification: any) {
   }
 }
 
-async function handleSecurityNotification(notification: any) {
-  const { type, details } = notification;
+async function handleSecurityNotification(type: string, details: Record<string, unknown>, organizationId: string) {
 
   // Map notification types to user-friendly messages
   const notificationMap: Record<
@@ -255,7 +292,7 @@ async function handleSecurityNotification(notification: any) {
     ...notificationData,
     tag: type,
     data: details,
-  });
+  }, organizationId);
 }
 
 export async function GET() {

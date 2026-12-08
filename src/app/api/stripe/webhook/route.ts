@@ -1,7 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SetupService } from '@/lib/setupService';
-import { EmailService } from '@/lib/emailService';
-import { randomBytes } from 'crypto';
 import Stripe from 'stripe';
 
 function getStripe() {
@@ -44,63 +41,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Handle checkout.session.completed event
     if (event.type === 'checkout.session.completed') {
-      const session = event.data.object as Stripe.Checkout.Session;
-      
-      // Extract customer info
-      const stripeCustomerId = session.customer as string;
-      const stripeSubscriptionId = session.subscription as string;
-      const customerEmail = session.customer_email || session.customer_details?.email;
-      
-      if (!customerEmail) {
-        console.error('No customer email found in session');
-        return NextResponse.json({ error: 'No customer email' }, { status: 400 });
-      }
-
-      console.log('Payment successful for:', customerEmail);
-
-      // 1. Create billing account
-      const billingAccount = await SetupService.createBillingAccount(
-        stripeCustomerId,
-        stripeSubscriptionId
+      console.error('Checkout provisioning is unavailable until customer isolation is implemented');
+      return NextResponse.json(
+        { error: 'Checkout provisioning is temporarily unavailable.' },
+        { status: 503 },
       );
-
-      // 2. Start environment provisioning
-      await SetupService.startEnvironmentProvisioning(billingAccount.id);
-
-      // 3. Generate temporary admin credentials
-      const tempUsername = customerEmail.split('@')[0];
-      const tempPassword = randomBytes(16).toString('hex');
-
-      // 4. Create admin account
-      await SetupService.createAdminAccount(
-        billingAccount.id,
-        tempUsername,
-        customerEmail,
-        tempPassword,
-        false
-      );
-
-      // 5. Send welcome email with credentials
-      try {
-        await EmailService.sendWelcomeEmail({
-          customerEmail,
-          username: tempUsername,
-          tempPassword,
-          licenseKey: billingAccount.license_key,
-          loginUrl: process.env.NEXT_PUBLIC_APP_URL || 'https://komrasec.com',
-        });
-        console.log('Welcome email sent successfully to:', customerEmail);
-      } catch (emailError) {
-        console.error('Failed to send welcome email:', emailError);
-        // Don't fail the webhook if email fails - credentials are logged
-      }
-
-      return NextResponse.json({ 
-        received: true,
-        billingAccountId: billingAccount.id 
-      });
     }
 
     return NextResponse.json({ received: true });

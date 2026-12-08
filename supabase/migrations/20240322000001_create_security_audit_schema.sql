@@ -99,10 +99,40 @@ CREATE INDEX IF NOT EXISTS idx_triage_actions_status ON public.triage_actions(st
 CREATE INDEX IF NOT EXISTS idx_triage_actions_priority ON public.triage_actions(priority);
 CREATE INDEX IF NOT EXISTS idx_triage_actions_assigned_to ON public.triage_actions(assigned_to);
 
-ALTER PUBLICATION supabase_realtime ADD TABLE public.endpoints;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.packages;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.endpoint_packages;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.cves;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.package_vulnerabilities;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.triage_actions;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.remediation_plans;
+DO $$
+DECLARE
+  table_name TEXT;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_publication
+    WHERE pubname = 'supabase_realtime'
+  ) THEN
+    RAISE EXCEPTION 'Publication supabase_realtime does not exist';
+  END IF;
+
+  FOREACH table_name IN ARRAY ARRAY[
+    'endpoints',
+    'packages',
+    'endpoint_packages',
+    'cves',
+    'package_vulnerabilities',
+    'triage_actions',
+    'remediation_plans'
+  ]
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = table_name
+    ) THEN
+      EXECUTE format(
+        'ALTER PUBLICATION supabase_realtime ADD TABLE public.%I',
+        table_name
+      );
+    END IF;
+  END LOOP;
+END
+$$;

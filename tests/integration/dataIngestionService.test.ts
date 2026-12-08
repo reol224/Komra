@@ -42,6 +42,7 @@ vi.mock('@supabase/supabase-js', () => {
 
 // Import after mocking
 import { DataIngestionService } from '@/lib/dataIngestionService';
+import { supabase } from '@/lib/supabase';
 import { MachineData, SystemInfo, SystemPackage } from '@/lib/systemDataCollector';
 
 // Helper to get mocks
@@ -115,7 +116,7 @@ describe('DataIngestionService Integration Tests', () => {
         error: null,
       }),
     );
-    service = new DataIngestionService();
+    service = new DataIngestionService(supabase, 'organization-1');
   });
 
   afterEach(() => {
@@ -352,6 +353,7 @@ describe('DataIngestionService Integration Tests', () => {
       expect(mockScanEndpointForKnownVulnerabilities).toHaveBeenCalledWith(
         expect.anything(),
         'endpoint-prod-1',
+        'organization-1',
       );
       expect(consoleSpy).toHaveBeenCalledWith(
         '🚨 Found 1 OSV matches across 1 supported packages',
@@ -372,6 +374,7 @@ describe('DataIngestionService Integration Tests', () => {
       expect(mockScanEndpointForKnownVulnerabilities).toHaveBeenCalledWith(
         expect.anything(),
         'endpoint-empty',
+        'organization-1',
       );
 
       consoleSpy.mockRestore();

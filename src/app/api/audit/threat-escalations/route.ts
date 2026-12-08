@@ -1,11 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } },
-);
+import { resolveOrganizationPrincipal, supabaseAdmin as supabase } from '@/lib/serverOrganization';
 
 const escalationLevels = [
   'Incident Response Team',
@@ -19,20 +13,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(request: NextRequest) {
-  const accessToken = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (!accessToken) {
+  let principal;
+  try {
+    principal = await resolveOrganizationPrincipal(request);
+  } catch (error) {
+    console.error('Unable to verify threat escalation identity:', error);
+    return NextResponse.json({ error: 'Unable to authorize threat escalation.' }, { status: 500 });
+  }
+  if (!principal) {
     return NextResponse.json({ error: 'A verified sign-in session is required.' }, { status: 401 });
   }
-
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-  if (authError || !user?.email) {
-    return NextResponse.json({ error: 'The sign-in session is invalid or expired.' }, { status: 401 });
-  }
-
   const { data: profile, error: profileError } = await supabase
     .from('users')
-    .select('role')
-    .eq('id', user.id)
+    .select('role, email')
+    .eq('id', principal.userId)
+    .eq('organization_id', principal.organizationId)
     .maybeSingle();
   if (profileError) {
     console.error('Unable to load threat escalation actor role:', profileError);
@@ -83,6 +78,7 @@ export async function POST(request: NextRequest) {
   const { data: vulnerability, error: vulnerabilityError } = await supabase
     .from('vulnerabilities')
     .select('id, cve_id, endpoint_id')
+    .eq('organization_id', principal.organizationId)
     .eq('id', vulnerabilityId)
     .maybeSingle();
   if (vulnerabilityError) {
@@ -94,8 +90,9 @@ export async function POST(request: NextRequest) {
   }
 
   const { error: auditError } = await supabase.from('audit_logs').insert({
-    user_id: user.id,
-    user_email: user.email,
+    organization_id: principal.organizationId,
+    user_id: principal.userId,
+    user_email: profile.email,
     action: 'THREAT_ESCALATED',
     resource_type: 'vulnerability',
     resource_id: vulnerability.id,

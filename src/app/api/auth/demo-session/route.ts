@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { DEMO_ACCOUNT_EMAILS } from '@/lib/demoAccounts';
+import { recordFailedSignIn } from '@/lib/failedSignInAudit';
 
 const SESSION_COOKIE = 'komra_demo_session';
 const sessionDurations: Record<string, number> = {
@@ -32,6 +34,44 @@ function clearSessionCookie(response: NextResponse): NextResponse {
   return response;
 }
 
+/** Restores a demo identity only while its server-side session remains valid. */
+export async function GET(request: NextRequest) {
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const headers = { 'Cache-Control': 'no-store' };
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return NextResponse.json({ error: 'Session expired.' }, { status: 401, headers });
+  }
+
+  const { data: session, error: sessionError } = await supabase
+    .from('application_sessions')
+    .select('user_id')
+    .eq('token_hash', hashToken(token))
+    .is('revoked_at', null)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (sessionError) {
+    console.error('Unable to verify demo session:', sessionError);
+    return NextResponse.json({ error: 'Unable to verify session.' }, { status: 500, headers });
+  }
+  if (!session) {
+    return clearSessionCookie(NextResponse.json({ error: 'Session expired.' }, { status: 401, headers }));
+  }
+
+  const { data: user, error: userError } = await supabase
+    .from('users')
+    .select('id, email, full_name, role, mfa_enabled, last_activity')
+    .eq('id', session.user_id)
+    .maybeSingle();
+  if (userError) {
+    console.error('Unable to load demo session user:', userError);
+    return NextResponse.json({ error: 'Unable to verify session.' }, { status: 500, headers });
+  }
+  if (!user || !DEMO_ACCOUNT_EMAILS.has(user.email) || !sessionDurations[user.role]) {
+    return clearSessionCookie(NextResponse.json({ error: 'Session expired.' }, { status: 401, headers }));
+  }
+  return NextResponse.json({ user }, { headers });
+}
+
 /** Verifies demo credentials, creates a session, and best-effort records login time. */
 export async function POST(request: NextRequest) {
   let credentials: unknown;
@@ -46,12 +86,27 @@ export async function POST(request: NextRequest) {
     || typeof credentials !== 'object'
     || !('email' in credentials)
     || typeof credentials.email !== 'string'
+    || credentials.email.trim().length < 1
+    || credentials.email.length > 320
     || !('password' in credentials)
     || typeof credentials.password !== 'string'
+    || credentials.password.length > 1024
   ) {
     return NextResponse.json({ error: 'Invalid sign-in request.' }, { status: 400 });
   }
   const { email, password } = credentials;
+  const rejectCredentials = async () => {
+    try {
+      await recordFailedSignIn(supabase, email);
+    } catch (error) {
+      console.error('Unable to record failed demo sign-in:', error);
+      return NextResponse.json({ error: 'Unable to sign in right now.' }, { status: 503 });
+    }
+    return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+  };
+  if (!DEMO_ACCOUNT_EMAILS.has(email)) {
+    return rejectCredentials();
+  }
 
   const { data: user, error: userError } = await supabase
     .from('users')
@@ -64,7 +119,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unable to sign in right now.' }, { status: 500 });
   }
   if (!user || !sessionDurations[user.role]) {
-    return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+    return rejectCredentials();
   }
 
   const { data: isValid, error: verificationError } = await supabase.rpc(
@@ -76,7 +131,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unable to sign in right now.' }, { status: 500 });
   }
   if (isValid !== true) {
-    return NextResponse.json({ error: 'Invalid login credentials.' }, { status: 401 });
+    return rejectCredentials();
   }
 
   const duration = sessionDurations[user.role];
